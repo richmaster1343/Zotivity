@@ -2,6 +2,64 @@
 
 All notable changes, newest first.
 
+## 1.3.3 – 2026-12-02
+
+### Added
+- **Text recognition (OCR) is built in.** The Windows installer now brings Tesseract 5.4.0 (build of UB Mannheim)
+  with German and English language data, so scans without a text layer can be read without installing anything.
+  Switch it on under Settings → Expert → Reading; it takes about 2 seconds per page. For other languages, Zotivity
+  uses your own Tesseract installation if it has all the chosen languages. Only the program and the libraries it
+  loads are included, without debug data (27 MB instead of 122 MB); licences in `licenses/tesseract`.
+- **Scans are recognised before indexing.** If text recognition is off, a run started by hand first checks the open
+  PDFs for scans (a sample of pages per file, at most about 15 seconds, result kept per file) and asks whether to
+  switch text recognition on – with the number of pages and the approximate duration. "Do not ask again" turns
+  the check off (Settings → Expert → Reading). After a run with texts without text, the message offers "Switch on
+  text recognition and read again", as do the Problems group under Texts in the corpus and the card for texts
+  without text or with errors.
+- **Find full texts for corpus texts without a PDF** (Index → Texts in the corpus → "No PDF (metadata only)"): the
+  same steps as in Database search → Full texts – add a missing DOI and enter it in Zotero, let Zotero search itself
+  through the plugin, attach checked open versions – as a background job with progress and Stop. The reason is shown
+  for every text not found; "Search again" repeats them. PDFs found appear under Open and are read in the next run.
+- **Database search: German-language literature and a fair order.** Screening and AI suggestions take the sources in
+  turn instead of in import order, so a run stopped early covers all of them. Pool, screening and the AI run can be
+  limited to a language; the pool lists the languages with counts and turns the choice into a prefilter with one
+  click, and the language prefilter can be edited and added. Search strings in OpenAlex, PubMed, Europe PMC and
+  swisscovery take a language limit, and **DE** adds a second query for German hits only. Runs that fetched only the
+  most relevant hits ("200 of 20,838") are flagged with suggestions; swisscovery warns about very short terms like
+  "KI" or "AI"; chosen German-language databases without an interface (FIS Bildung, SSOAR, now also peDOCS) come with
+  a note on how to export RIS.
+- **Figures: re-describe with image.** Descriptions made without an image can be described again with the image,
+  after an estimate; the previous one stays if the model does not take images.
+
+### Fixed
+- Find full texts: a text deleted in Zotero in the meantime no longer stops the search, and a failed upload no
+  longer leaves an empty "Full Text PDF" attachment behind (it goes to the trash).
+- **Reasoning effort a server does not know** (e.g. "medium" on some OpenAI-compatible servers) is now replaced by the
+  next allowed value instead of being dropped, remembered per server and model; the settings no longer offer it.
+- Ask: a saved answer no longer shows "not described yet" for a figure that has been described since.
+- Messages with a count of texts use the singular for one ("1 text is waiting to be indexed").
+
+## 1.3.1 – 2026-11-30
+
+### Added
+- **Find full texts** (Database search → Full texts): for texts already in Zotero without a PDF, in batches with
+  progress and Stop. Per text: (1) a missing DOI is looked up via OpenAlex by title and year, otherwise Crossref, and
+  written to Zotero – records from ERIC almost never have one, and without it Zotero's own search finds little;
+  (2) Zotero searches itself like "Find Full Text" (publisher rules, institutional access via VPN or proxy) through
+  the Zotivity plugin, which gets a new endpoint – install the plugin again; (3) open versions from OpenAlex (all
+  locations, repositories included), Semantic Scholar, Europe PMC, arXiv and ERIC. Every PDF is checked (really a
+  PDF, title or DOI on the first pages) and attached as "Full Text PDF" with its source. Paywalls and bot protection
+  are not circumvented. The list shows source or reason per text and the missing ones by publisher; "Try again"
+  repeats the unsuccessful ones. Tried on a real search: of 59 texts Zotero had not found, 50 got a DOI, 18 open
+  versions were attached and Zotero then found 12 more.
+- The handover adds missing DOIs too (option "Complete the details first").
+
+### Fixed
+- Database search: including records only goes into folders that exist. The list view used folder 1 when no folder
+  was set up, so included records were missing at the handover; it now asks to create a folder first. Records in a
+  folder that does not exist are shown under "Target & folders" with "Create as folder" and "Move to". Folders 7–20
+  can be chosen in the list too.
+
 ## 1.3.0 – 2026-11-27
 
 ### Changed

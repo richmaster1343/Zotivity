@@ -33,6 +33,8 @@ from zotivity.embeddings import EmbeddingError, make_embedder
 from zotivity.embeddings.ollama import ollama_available, ollama_pull
 from zotivity.engine import Engine
 from zotivity.index import duplicates
+from zotivity.index import fulltexts as fulltexts_mod
+from zotivity.index import scans as scans_mod
 from zotivity.index.indexer import Indexer
 from zotivity.index.store import SearchFilter
 from zotivity.keystore import SecretStoreError, get_store
@@ -46,7 +48,7 @@ from zotivity.research.errors import ResearchError
 from zotivity import backup as backup_mod
 from zotivity.research.keycheck import check_key
 from zotivity.research.ports import KEY_ZOTERO_WEB
-from zotivity.research_adapters import RESEARCH_KEYS, build_research_service
+from zotivity.research_adapters import RESEARCH_KEYS, ZoteroClientPort, build_research_service
 from zotivity.retrieval import Searcher
 from zotivity.service import BackgroundScheduler, launcher_command
 from zotivity.settings import EmbeddingSettings, Settings
@@ -472,6 +474,19 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         models = sort_chat_models(provider, loaded or list(info.chat_models))
         return {"models": models, "loaded": bool(loaded), "default_main": info.default_main,
                 "default_helper": info.default_helper}
+
+    @app.get("/api/providers/{provider}/efforts")
+    def provider_efforts(provider: str, model: str = ""):
+        """Werte der Denktiefe, die der Server dieses Modells abgelehnt hat, und was Zotivity stattdessen schickt
+        (llm/efforts.py). Leer, solange nichts abgelehnt wurde."""
+        from zotivity.llm import base_url_for, efforts
+
+        if provider not in PROVIDERS:
+            raise HTTPException(404, "Unbekannter Anbieter")
+        k = efforts.key(f"{provider}|{base_url_for(provider, engine.settings.llm) or ''}", model)
+        known = efforts.info(k)
+        sent = {v: efforts.choose(k, v) for v in efforts.LEVELS}
+        return {**known, "map": {v: s for v, s in sent.items() if s != v}}
 
     @app.post("/api/providers/{provider}/test")
     def provider_test(provider: str, body: dict = Body(default={})):
@@ -1020,9 +1035,38 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                      else None}
             state = engine.store.doc_state(r["status"], coverage.get((r["lib"], r["key"])))
             groups[state if state in groups else "problems"].append(entry)
+        # Einträge ohne lesbare Datei: im Index nur mit Titel und Abstract – „Volltexte suchen“ hängt PDFs an
+        groups["no_file"] = []
+        for e in fulltexts_mod.missing(engine, indexer, cid):
+            it = e["item"]
+            groups["no_file"].append({
+                "lib": e["lib"], "item_key": e["item_key"], "title": it.get("title") or e["item_key"],
+                "citation": tr(author_year(it)), "creators": strip_bidi(it.get("creator_summary") or ""),
+                "year": it.get("year"), "doi": it.get("doi") or "", "select": zotero_select_url(e["lib"], e["item_key"]),
+                "find": {**e["find"], "note": tr(e["find"]["note"])} if e["find"] else None})
         for lst in groups.values():
             lst.sort(key=lambda e: (e["creators"].casefold(), e["year"] or 0, e["title"].casefold()))
         return {**groups, "model": emb.get("label")}
+
+    @app.post("/api/corpora/{cid}/fulltexts")
+    def corpus_find_fulltexts(cid: int, body: dict = Body(default={})):
+        """„Volltexte suchen“ für die Texte des Korpus ohne PDF (Hintergrundauftrag). again: erfolglos versuchte
+        nochmals. Braucht Zotero auf diesem Computer mit Schreibfreigabe (DOI eintragen, PDFs anhängen)."""
+        _corpus(cid)
+        if engine.jobs.running("index"):
+            raise HTTPException(409, "Während einer Indexierung nicht möglich – danach erneut versuchen.")
+        try:
+            writable = engine.zotero().has_write_access()
+        except ZoteroError as e:
+            raise HTTPException(409, str(e)) from e
+        if not writable:
+            return JSONResponse({"detail": tr("Schreibzugriff auf Zotero ist noch nicht freigegeben."),
+                                 "kind": "zotero_auth"}, status_code=409)
+        port = ZoteroClientPort(lambda: engine.zotero())
+        return job_or_409("fulltext", "Volltexte suchen",
+                          lambda job: fulltexts_mod.find(engine, indexer, port, research.finder(), job, cid,
+                                                         again=bool(body.get("again"))),
+                          group="fulltext")
 
     # -- Suche in der Zotero-Bibliothek (ohne Sprachmodell) ------------------------------------------------
     @app.post("/api/library/search")
@@ -1733,6 +1777,16 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         engine.store.dismiss_index_run(run_id)
         return {"dismissed": run_id}
 
+    @app.get("/api/index/scan-check")
+    def index_scan_check(corpus_id: int | None = None):
+        """Vor einem Lauf von Hand: offene PDFs im Bereich auf Scans ohne Textebene prüfen – nur bei ausgeschalteter
+        Texterkennung (sonst gibt es nichts zu fragen)."""
+        if corpus_id is not None:
+            _corpus(corpus_id)
+        if engine.settings.indexing.ocr:
+            return {"ocr": True, "pending": 0, "checked": 0, "unchecked": 0, "scans": [], "pages": 0, "minutes": 0}
+        return scans_mod.check(engine, indexer, corpus_id)
+
     @app.get("/api/index/errors")
     def index_errors():
         return {"errors": engine.store.errors()}
@@ -1784,6 +1838,20 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         return job_or_409("figures", "Abbildungen beschreiben",
                           lambda job: figures_mod.describe(engine, job, items=items, fkeys=fkeys,
                                                            limit=int(limit) if limit else None),
+                          group="figures")
+
+    @app.post("/api/figures/redescribe")
+    def figures_redescribe(body: dict = Body(default={})):
+        """Abbildungen, deren Beschreibung ohne Bild entstand, mit Bild neu beschreiben ({corpus_id} oder ganzer Index)."""
+        from zotivity import figures as figures_mod
+
+        if not engine.settings.figures.send_image:
+            raise HTTPException(400, "„Bild mitschicken“ ist ausgeschaltet – ohne Bild gibt es nichts neu zu beschreiben.")
+        items = _figure_items(body.get("corpus_id"))
+        if not engine.store.figure_stats(items)["without_image"]:
+            raise HTTPException(400, "Keine Abbildung ist ohne Bild beschrieben.")
+        return job_or_409("figures", "Abbildungen mit Bild neu beschreiben",
+                          lambda job: figures_mod.describe(engine, job, items=items, redo_without_image=True),
                           group="figures")
 
     # Sicherung in einen selbst gewählten Ordner (Einstellungen → Index): Index, Recherchen, Einstellungen, Zitierstile
@@ -1920,7 +1988,17 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
 
     @app.get("/api/chats/{chat_id}")
     def chat_get(chat_id: int):
-        return {"messages": engine.store.chat_messages(chat_id)}
+        messages = engine.store.chat_messages(chat_id)
+        # „Noch nicht beschrieben“ gilt nur, solange die Abbildung offen ist: Wurde sie inzwischen beschrieben (Knopf,
+        # automatisch, in den Einstellungen), zeigt die gespeicherte Antwort den Hinweis nicht mehr
+        asked = {f.get("fkey") for m in messages for f in (m.get("meta") or {}).get("figures_open") or []}
+        if asked:
+            described = engine.store.described_figures(asked)
+            for m in messages:
+                meta = m.get("meta") or {}
+                if meta.get("figures_open"):
+                    meta["figures_open"] = [f for f in meta["figures_open"] if f.get("fkey") not in described]
+        return {"messages": messages}
 
     @app.delete("/api/chats/{chat_id}")
     def chat_delete(chat_id: int):

@@ -2,16 +2,17 @@
 // Rechts: die Texte des gewählten Korpus (indexiert, offen, Probleme), anklickbar nach Zotero.
 import { h } from '../core/vdom.js';
 import { state, update, ui, toast, run, confirmDialog, saveSettings, loadCorpora, loadSetup, loadStatus, watchJob, runningJob, submitIndexRun,
-  moveQueued, removeQueued } from '../core/store.js';
+  moveQueued, removeQueued, enableOcrAndRetry, ocrOn, retryProblems } from '../core/store.js';
 import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, card, notice, spinner, progress, progressRing, toggle, numberInput, field, badge, emptyState, select, textInput, paneProps, splitter } from '../ui/components.js';
-import { fmtInt, fmtNum, fmtDuration, fmtBytes, fmtDate, fmtAgo, plural, nTexts, nIndexed, embedHint, refreshHint, openHint } from '../core/util.js';
+import { fmtInt, fmtNum, fmtDuration, fmtBytes, fmtDate, fmtAgo, plural, nTexts, nTextsDat, nIndexed, embedHint, refreshHint, openHint } from '../core/util.js';
 import { navigate, viewHeader } from './shell.js';
 import { indexCorpus, retryCorpus } from './corpora.js';
 import { startEmbedding } from './embedmodels.js';
 import { duplicatesCard, resetDuplicates } from './duplicates.js';
+import './scancheck.js';  // Rückfrage vor dem Lauf, wenn offene PDFs Scans sind und die Texterkennung aus ist
 
 const watched = new Set();
 const INDEX_PANE = 'clamp(320px, 24vw, 560px)';  // passt sich dem Fenster an, bis man die Leiste zieht
@@ -242,7 +243,20 @@ function askText(e) {
   navigate('ask');
 }
 
-function docList(title, entries, kind, open, extra = null) {
+// Texte „ohne Text“ (meist Scans): Texterkennung einschalten und neu lesen bzw., wenn sie an ist, einfach neu lesen
+function noTextActions(corpusId, n) {
+  if (!n) return null;
+  const on = ocrOn();
+  return h('div', { class: 'row wrap pad-x doc-actions' },
+    h('span', { class: 'muted small grow' }, on ? t('{n} ohne Text – mit Texterkennung neu lesen.', { n: fmtInt(n) })
+      : t('{n} ohne Text – meist Scans. Die Texterkennung ist aus.', { n: fmtInt(n) })),
+    btn(on ? t('Neu lesen') : t('Texterkennung einschalten und neu lesen'), { size: 'sm', icon: 'refresh', kind: on ? 'secondary' : 'primary',
+      disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'),
+      title: t('Liest die Texte ohne Text und die mit Fehler dieses Bereichs nochmals.'),
+      onClick: () => (on ? retryProblems(corpusId) : enableOcrAndRetry(corpusId)) }));
+}
+
+function docList(title, entries, kind, open, extra = null, actions = null) {
   const s = st();
   const f = s.docsFilter.trim().toLowerCase();
   const shown = f ? entries.filter(e => `${e.title} ${e.creators} ${e.year || ''}`.toLowerCase().includes(f)) : entries;
@@ -250,6 +264,7 @@ function docList(title, entries, kind, open, extra = null) {
   return h('details', { class: ['doc-group', `doc-group-${kind}`], open },
     h('summary', { title: kind === 'refresh' ? refreshHint() : kind === 'to_embed' ? embedHint() : kind === 'pending' ? openHint((s.docs && s.docs.model) || '') : null },
       h('span', { class: 'doc-group-title' }, title), badge(fmtInt(entries.length), badgeKind)),
+    actions,
     shown.length ? h('div', { class: 'doc-items' }, shown.slice(0, 500).map(e => h('div', { key: e.att_key, class: 'doc-item' },
       h('a', { href: e.select, class: 'doc-item-main', title: t('In Zotero zeigen') },
         h('span', { class: 'doc-item-title' }, kind === 'current' && extra ? [progressRing(extra.fraction, 13), ' ', e.title] : e.title),
@@ -262,6 +277,64 @@ function docList(title, entries, kind, open, extra = null) {
       kind === 'problems' && e.error ? h('div', { class: 'doc-item-error' }, `${statusText(e.status)}: ${e.error}`) : null,
       kind === 'indexed' && e.item_key ? iconBtn('chat', t('Diesen Text befragen'), () => askText(e)) : null,
       e.pdf ? iconBtn('pdf', t('PDF in Zotero öffnen'), () => api.openExternal(e.pdf)) : null)),
+    shown.length > 500 ? h('p', { class: 'muted small pad-x' }, t('… und {n} weitere – Filter verwenden.', { n: fmtInt(shown.length - 500) })) : null)
+      : h('p', { class: 'muted small pad-x' }, f ? t('Keine Treffer für den Filter.') : t('Keine.')));
+}
+
+// Einträge ohne PDF: „Volltexte suchen“ ergänzt fehlende DOI, lässt Zotero selbst suchen (Hochschulzugang) und hängt
+// geprüfte freie Fassungen an. Braucht die Schreibfreigabe in Zotero – fehlt sie, fragt Zotero einmal nach.
+async function findFulltexts(c, again) {
+  const s = st();
+  const start = () => api.post(`/api/corpora/${c.id}/fulltexts`, { again });
+  let job;
+  try {
+    job = await start();
+  } catch (e) {
+    if (e.kind !== 'zotero_auth') { toast(e.message || String(e), 'error', 8000); return; }
+    toast(t('Bitte den Schreibzugriff in Zotero bestätigen …'), 'info');
+    const r = await run(() => api.post('/api/zotero/authorize')).catch(() => null);
+    if (!r || !r.authorized) { toast(t('Schreibzugriff wurde in Zotero nicht freigegeben.'), 'warning'); return; }
+    job = await run(start).catch(() => null);
+    if (!job) return;
+  }
+  s.ftJob = job.id; s.noFileOpen = true; update();
+  const done = await watchJob(job.id, () => update());
+  s.ftJob = null;
+  toast(done.message || done.phase || t('Fertig'), { done: 'success', cancelled: 'info' }[done.status] || 'error', 8000);
+  refreshDocs(); loadCorpora();
+  update();
+}
+
+function noFileList(c, entries) {
+  const s = st();
+  const f = s.docsFilter.trim().toLowerCase();
+  const shown = f ? entries.filter(e => `${e.title} ${e.creators} ${e.year || ''}`.toLowerCase().includes(f)) : entries;
+  const open = entries.filter(e => !e.find).length;
+  const tried = entries.filter(e => e.find && !e.find.found).length;
+  const job = s.ftJob != null ? state.jobs[s.ftJob] : null;
+  const busy = !!s.ftJob;
+  const result = e => !e.find ? null
+    : e.find.found ? h('div', { class: 'doc-item-sub ok-text' }, t('PDF angehängt (über {s}) – wird beim nächsten Lauf gelesen', { s: e.find.source }))
+      : h('div', { class: 'doc-item-error' }, `${t('Nicht gefunden')}: ${e.find.note || ''}`);
+  return h('details', { class: ['doc-group', 'doc-group-no_file'], open: !!s.noFileOpen, ontoggle: e => { s.noFileOpen = e.target.open; } },
+    h('summary', { title: t('Einträge ohne PDF oder andere lesbare Datei: im Index nur mit Titel und Abstract.') },
+      h('span', { class: 'doc-group-title' }, t('Ohne PDF (nur Angaben)')), badge(fmtInt(entries.length), 'neutral')),
+    entries.length ? h('div', { class: 'stack-sm pad-x' },
+      h('p', { class: 'muted small' }, t('Volltexte suchen: fehlende DOI ergänzen, Zotero selbst suchen lassen (Verlage mit Hochschulzugang, VPN) und geprüfte freie Fassungen anhängen. Bezahlschranken und Bot-Schutz werden nicht umgangen. Gefundene PDFs liest der nächste Indexierlauf.')),
+      busy ? h('div', { class: 'row nowrap small' }, spinner(14),
+        h('span', { class: 'grow' }, job ? `${job.message || job.phase || ''}${job.total ? ` (${fmtInt(job.done)}/${fmtInt(job.total)})` : ''}` : t('Startet …')),
+        job && btn(t('Abbrechen'), { size: 'sm', kind: 'ghost', icon: 'x', onClick: () => api.post(`/api/jobs/${job.id}/cancel`).catch(() => {}) }))
+        : h('div', { class: 'row wrap' },
+          open ? btn(t('Volltexte suchen ({n})', { n: fmtInt(open) }), { size: 'sm', kind: 'primary', icon: 'search',
+            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, false) }) : null,
+          tried ? btn(t('Nochmals suchen ({n})', { n: fmtInt(tried) }), { size: 'sm', icon: 'refresh',
+            title: t('Die erfolglos versuchten Einträge nochmals suchen, z. B. mit VPN oder nach dem Eintragen einer DOI.'),
+            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, true) }) : null)) : null,
+    shown.length ? h('div', { class: 'doc-items' }, shown.slice(0, 500).map(e => h('div', { key: `${e.lib}:${e.item_key}`, class: 'doc-item' },
+      h('a', { href: e.select, class: 'doc-item-main', title: t('In Zotero zeigen') },
+        h('span', { class: 'doc-item-title' }, e.title),
+        h('span', { class: 'doc-item-sub' }, [e.creators, e.year].filter(Boolean).join(' · ') || e.citation, e.doi ? ` · DOI ${e.doi}` : '')),
+      result(e))),
     shown.length > 500 ? h('p', { class: 'muted small pad-x' }, t('… und {n} weitere – Filter verwenden.', { n: fmtInt(shown.length - 500) })) : null)
       : h('p', { class: 'muted small pad-x' }, f ? t('Keine Treffer für den Filter.') : t('Keine.')));
 }
@@ -317,10 +390,12 @@ function documentsPanel(running) {
       // Was noch zu tun ist, oben: Offen und Probleme, dann Einzubetten und Zu aktualisieren, zuletzt Indexiert
       groups.current.length ? docList(t('In Arbeit'), groups.current, 'current', true, curInfo) : null,
       docList(t('Offen (wird beim nächsten Lauf gelesen)'), groups.pending, 'pending', groups.pending.length > 0 && groups.pending.length < 200),
-      docList(t('Probleme (ohne Text oder Fehler)'), groups.problems, 'problems', groups.problems.length > 0),
+      docList(t('Probleme (ohne Text oder Fehler)'), groups.problems, 'problems', groups.problems.length > 0, null,
+        noTextActions(c.id, groups.problems.filter(e => e.status === 'no_text').length)),
       groups.to_embed.length ? docList(t('Einzubetten (für {m})', { m: d.model || '' }), groups.to_embed, 'to_embed', groups.to_embed.length < 200) : null,
       groups.refresh.length ? docList(t('Zu aktualisieren (durchsuchbar, wird neu gelesen)'), groups.refresh, 'refresh', false) : null,
       docList(d.model ? t('Indexiert (mit {m} durchsuchbar)', { m: d.model }) : t('Indexiert'), groups.indexed, 'indexed', true),
+      noFileList(c, d.no_file || []),
     ]),
     splitter('index', { def: INDEX_PANE, min: 260, max: 760, side: 'right' }));
 }
@@ -341,7 +416,10 @@ function errorsCard() {
         h('td', null, h('a', { href: `zotero://select/${e.lib.startsWith('users') ? 'library' : e.lib}/items/${e.parent}` }, e.title || e.key)),
         h('td', null, badge(statusText(e.status), e.status === 'no_text' ? 'warning' : 'danger')),
         h('td', { class: 'muted small' }, e.error || ''))))))),
-  { class: 'span-2', actions: btn(t('Erneut versuchen'), { size: 'sm', icon: 'refresh', title: queueHint(null), onClick: () => startAll({ retry_errors: true, sync: false }) }) });
+  { class: 'span-2', actions: h('div', { class: 'row nowrap' },
+    !ocrOn() && s.errors.some(e => e.status === 'no_text') ? btn(t('Texterkennung einschalten und neu lesen'), { size: 'sm', kind: 'primary', icon: 'refresh',
+      title: queueHint(t('Schaltet die Texterkennung ein und liest alle Texte ohne Text oder mit Fehler nochmals.')), onClick: () => enableOcrAndRetry(null) }) : null,
+    btn(t('Erneut versuchen'), { size: 'sm', icon: 'refresh', title: queueHint(null), onClick: () => startAll({ retry_errors: true, sync: false }) })) });
 }
 
 const hours = () => [{ value: '', label: t('jederzeit') }, ...Array.from({ length: 24 }, (_, i) => ({ value: String(i), label: `${String(i).padStart(2, '0')}:00` }))];
@@ -432,6 +510,14 @@ export function figuresCard() {
     const job = await run(() => api.post('/api/figures/describe', scope));
     if (job) follow(job);
   };
+  // Beschreibungen, die ohne Bild entstanden (nur aus Bildunterschrift und Text): mit Bild neu beschreiben lassen
+  const redescribe = async () => {
+    const m = cfg.model === 'main' ? t('Hauptmodell') : t('Hilfsmodell');
+    if (!await confirmDialog(t('Mit Bild neu beschreiben?'), t('{n} Abbildungen wurden ohne Bild beschrieben, nur aus Bildunterschrift und Text in der Grafik. Das {m} beschreibt sie jetzt mit dem Bild neu. Geschätzt rund {i} Input-Token und {o} Output-Token; bei kostenpflichtigen Modellen fallen Kosten an. Die bisherige Beschreibung bleibt, bis die neue da ist; nimmt das Modell kein Bild an, bleibt sie ganz.',
+      { n: fmtInt(f.without_image), m, i: fmtInt(f.redo_input_tokens), o: `${fmtInt(f.redo_output_tokens[0])}–${fmtInt(f.redo_output_tokens[1])}` }), { ok: t('Neu beschreiben'), ai: true })) return;
+    const job = await run(() => api.post('/api/figures/redescribe', scope));
+    if (job) follow(job);
+  };
   const busy = !!s.figJob || !!runningJob('index') || !!runningJob('figures');
   const paused = f && f.auto_paused_until && f.auto_paused_until * 1000 > Date.now();
   return card(t('Abbildungen'), 'file', h('div', { class: 'stack' },
@@ -449,10 +535,13 @@ export function figuresCard() {
       paused ? notice('warning', t('Automatisches Beschreiben pausiert bis {t}: Beim letzten Versuch gelang keine Beschreibung (Modell nicht erreichbar?). „Beschreiben“ von Hand hebt die Pause auf.', { t: fmtDate(f.auto_paused_until) })) : null) : null,
     cfg.enabled && corpora.length ? field(t('Bereich'), select({ value: s.figCorpus || '', label: t('Bereich für Zahlen und „Beschreiben“'), onChange: v => { s.figCorpus = v; reload(); },
       options: [{ value: '', label: t('Ganzer Index (alle Korpora)') }, ...corpora.map(c => ({ value: String(c.id), label: c.name }))] })) : null,
-    cfg.enabled && f && !f.error ? h('p', { class: 'small' }, t('{a} Abbildungen in {b} Texten gefunden, {c} beschrieben.', { a: fmtInt(f.figures), b: fmtInt(f.texts), c: fmtInt(f.described) })) : null,
+    cfg.enabled && f && !f.error ? h('p', { class: 'small' }, t('{a} Abbildungen in {b} gefunden, {c} beschrieben.', { a: fmtInt(f.figures), b: nTextsDat(f.texts), c: fmtInt(f.described) }),
+      f.without_image ? ` ${t('Davon {n} ohne Bild (nur aus Bildunterschrift und Text).', { n: fmtInt(f.without_image) })}` : '') : null,
     cfg.enabled ? h('div', { class: 'row wrap' },
       btn(t('In eingelesenen PDFs suchen'), { size: 'sm', icon: 'search', disabled: busy, why: t('Es läuft bereits ein Auftrag.'), onClick: scan }),
-      btn(f && f.open ? t('Beschreiben ({n} offen)', { n: fmtInt(f.open) }) : t('Beschreiben'), { size: 'sm', kind: 'ai', icon: 'ai', disabled: busy || !(f && f.open), why: busy ? t('Es läuft bereits ein Auftrag.') : t('Keine Abbildung offen.'), onClick: describe })) : null,
+      btn(f && f.open ? t('Beschreiben ({n} offen)', { n: fmtInt(f.open) }) : t('Beschreiben'), { size: 'sm', kind: 'ai', icon: 'ai', disabled: busy || !(f && f.open), why: busy ? t('Es läuft bereits ein Auftrag.') : t('Keine Abbildung offen.'), onClick: describe }),
+      f && f.without_image ? btn(t('Mit Bild neu beschreiben ({n})', { n: fmtInt(f.without_image) }), { size: 'sm', kind: 'ai', icon: 'refresh',
+        disabled: busy || !cfg.send_image, why: busy ? t('Es läuft bereits ein Auftrag.') : t('Zuerst „Bild mitschicken“ einschalten.'), onClick: redescribe }) : null) : null,
     cfg.enabled ? h('p', { class: 'muted small' }, t('Neu eingelesene PDFs werden beim Indexieren durchsucht; schon eingelesene mit „In eingelesenen PDFs suchen“ (liest nur, bettet den Text nicht neu ein). Die Suche gilt immer für den ganzen Index.')) : null));
 }
 

@@ -283,7 +283,8 @@ werden nicht neu gelesen, nur für das neue Modell eingebettet.
   Indexierung läuft weiter.
 - **Texte mit Fehler** liest nicht jeder Lauf neu; der Lauf sagt, wie viele offen sind, und bietet **Erneut
   versuchen** an (je Korpus auch über ↻ in der Korpusliste unter Index). Nach einem Update werden sie einmal von
-  selbst neu gelesen. Scans ohne Text: Texterkennung (OCR) mit Tesseract, separat installiert.
+  selbst neu gelesen. Scans ohne Text: Texterkennung (OCR) mit Tesseract, im Windows-Installer enthalten (Deutsch,
+  Englisch).
 - Kurze Ausfälle des Embedding-Dienstes werden überbrückt; der Rechner bleibt wach; der Speicherplatz wird geprüft.
 - Hintergrundmodus in Etappen (Zeitfenster, Höchstzahl Texte pro Lauf), Sicherungen des Index, Warteschlange.
 - **Dubletten:** Dasselbe Werk in mehreren Bibliotheken wird an der DOI bzw. an Titel, Erstautor/in und Jahr erkannt;
@@ -314,7 +315,7 @@ Zotero. Jede Recherche gehört zu einem Zotivity-Projekt (die Projektseite zeigt
 | Ziel & Ordner | Zielbibliothek in Zotero; Ordner 1–20 (Kürzel 1–9), je einer Zotero-Sammlung zugeordnet |
 | Screening | Karten (J/K blättern, 1–9 Ordner, X ausschliessen, ? unsicher, G Grenzfall, A KI-Vorschlag übernehmen, Z rückgängig) oder Liste mit Sammel-Übernahme |
 | Übergabe | Plan je Ordner, dann nach Zotero – nur nach ausdrücklicher Bestätigung; Flussdiagramm und Suchprotokoll als Markdown/CSV im Stil von PRISMA-S; auf Wunsch ein KI-Entwurf für den Methodenteil |
-| Volltexte | freiwillig: Stand je Text (fehlt noch, vorhanden, nicht beschaffbar, eingeschlossen, ausgeschlossen mit Grund); fehlende PDFs halten nichts auf |
+| Volltexte | freiwillig: Stand je Text (fehlt noch, vorhanden, nicht beschaffbar, eingeschlossen, ausgeschlossen mit Grund); fehlende PDFs halten nichts auf; **Volltexte suchen** ergänzt fehlende DOIs, lässt Zotero suchen (Hochschulzugang) und hängt geprüfte freie Fassungen an |
 
 - **Stand und nächster Schritt:** Die Reiter zeigen, was erledigt ist (ein Häkchen, Zahlen bei Pool und Screening), die Zeile
   darunter sagt, was als Nächstes zu tun ist. **Weiter** wird blau, sobald im aktuellen Reiter nichts mehr offen ist; gesperrt ist nichts.
@@ -418,7 +419,8 @@ suchen und mit Seitenzahl und Zotero-Link zitieren.
 - **Eingebaute Laufzeit startet nicht:** Fehlt eine Programmdatei (z. B. von einem Virenscanner entfernt), Zotivity
   neu installieren. Ladefehler eines Modells stehen in `Logs\llama-<Modell>.log`.
 - **Dokumente «ohne Text»:** Scans ohne Textebene. Texterkennung über *Einstellungen → Experten → Einlesen → OCR*
-  (benötigt eine Tesseract-Installation; Zotivity ruft `tesseract.exe` auf) oder die PDFs vorher mit OCR versehen.
+  (Tesseract ist eingebaut, mit Deutsch und Englisch; für weitere Sprachen eine eigene Tesseract-Installation) oder die
+  PDFs vorher mit OCR versehen.
 - **Texte mit Fehler:** *Erneut versuchen* in der Meldung am Ende eines Laufs, ↻ neben *Indexieren* in der
   Korpusliste oder die Karte *Texte ohne Text oder mit Fehler* unter Index. Nach einem Update werden sie einmal neu
   gelesen.

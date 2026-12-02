@@ -13,13 +13,15 @@ from . import ai as ai_mod
 from . import export as export_mod
 from . import protocol
 from .errors import NotFound, ResearchError, SourceError, ZoteroWriteRefused
+from .fulltext_find import Finder, Target, find_and_attach, publisher
 from .http import Http
-from .pool import DEFAULT_PREFILTERS, evaluate, filter_pool, status_of, summarize, with_ids
+from .pool import (DEFAULT_PREFILTERS, balanced, evaluate, filter_pool, lang_matches, languages, status_of, summarize,
+                   with_ids)
 from .ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR, KEY_ZOTERO_WEB, ChatModel, KeyStore, ZoteroPort
 from .querybuild import TRANSLATABLE, build_all, clean_terms, parse_pubmed
 from .querybuild import translate as translate_query_string
 from .records import dedup_keys, find_dois, norm_doi, same_work, zotero_record
-from .sources import LIVE_SOURCES, SOURCES, SearchResult, source_label
+from .sources import ISO639_2, LANGUAGE_LIMIT_SOURCES, LIVE_SOURCES, SOURCES, SearchResult, source_label
 from .sources import catalog
 from .sources import ris as ris_mod
 from .sources.arxiv import ArXiv
@@ -56,9 +58,13 @@ class ResearchConfig:
 class ResearchService:
     def __init__(self, store: Store, keys: KeyStore, zotero: dict[str, ZoteroPort] | None = None,
                  http: Http | None = None, chat: ChatModel | None = None, config: ResearchConfig | None = None,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, pdf_text: Callable[[bytes, int], str] | None = None,
+                 download_transport=None):
         self.store = store
         self.keys = keys
+        # Volltexte suchen: Text der ersten PDF-Seiten (Zotivity gibt seinen PDF-Leser mit) und Transport für die PDFs
+        self.pdf_text = pdf_text
+        self.download_transport = download_transport
         self.zotero = zotero or {}
         self.http = http or Http(sleep=sleep)
         self.chat = chat  # KI-Vorauswahl folgt in Phase 2b
@@ -110,6 +116,7 @@ class ResearchService:
             "keys": keys,
             "email": bool(self.config.email),
             "folder_slots": list(FOLDER_SLOTS),
+            "language_limit_sources": list(LANGUAGE_LIMIT_SOURCES),
             "max_folders": export_mod.MAX_FOLDERS,
         }
 
@@ -330,6 +337,22 @@ class ResearchService:
         self.store.log(pid, "query_saved", name=name, source=source, version=q["version"])
         return q
 
+    def language_query(self, qid: int, lang: str = "de") -> dict:
+        """Zweite Anfrage mit derselben Suche, nur in einer Sprache (z. B. „nur Deutsch“): Bei abgeschnittenen Läufen
+        („200 von 20'838“) fallen sonst die wenigen deutschsprachigen Treffer weg. Name: ``<Name>_<Sprache>``."""
+        q = self.store.query(qid)
+        if q["source"] not in LANGUAGE_LIMIT_SOURCES:
+            raise ResearchError(f"{source_label(q['source'])} kennt keine Sprachgrenze.")
+        if lang not in ISO639_2:
+            raise ResearchError(f"Unbekannte Sprache: {lang}")
+        name = f"{q['name']}_{lang}"
+        limits = {**(q["limits"] or {}), "languages": [lang]}
+        existing = [x for x in self.store.queries(q["project_id"]) if x["name"] == name and x["source"] == q["source"]]
+        if existing and existing[0]["string"] == q["string"] and (existing[0]["limits"] or {}) == limits:
+            return existing[0]
+        return self.add_query(q["project_id"], name, q["source"], q["string"], limits,
+                              f"wie {q['name']} v{q['version']}, nur Sprache {lang}")
+
     def import_query_files(self, pid: int, files: list[dict], source: str = "pubmed",
                            limits: dict | None = None) -> list[dict]:
         """Suchstrings aus Textdateien (z. B. queries/cyberaggression/*.txt): Name = Dateiname ohne Endung."""
@@ -435,6 +458,7 @@ class ResearchService:
                 stats[f["id"]]["hidden"] = sum(1 for rec in records if evaluate([on], rec, reviews.get(rec["id"]))["hidden"])
         shown = filter_pool(items, **{k: v for k, v in filters.items() if v not in (None, "")})
         return {"items": shown, "total": len(items), "hidden": sum(1 for it in items if it["hidden_by"]),
+                "languages": languages(items),
                 "prefilters": [{**f, **stats.get(f["id"], {}), "count": stats.get(f["id"], {}).get("hidden", 0)}
                                for f in prefilters],
                 "queries": sorted({q for it in items for q in it["queries"]}),
@@ -625,10 +649,16 @@ class ResearchService:
         return {"papers": rows, "warnings": sum(1 for r in rows if r["warn"])}
 
     # ------------------------------------------------------------------------------------------ Screening
-    def queue(self, pid: int, status: str = "open") -> dict:
-        """status: open | maybe | include | exclude | all | borderline (Grenzfälle) | hidden (ausgeblendet)."""
+    def queue(self, pid: int, status: str = "open", lang: str = "") -> dict:
+        """status: open | maybe | include | exclude | all | borderline (Grenzfälle) | hidden (ausgeblendet).
+        lang: nur Treffer dieser Sprache(n) (``de``, ``de,en``, ``none`` = ohne Angabe). Die Treffer kommen nach Quellen
+        abwechselnd (``balanced``), damit nicht eine Quelle die ersten Tausend Karten füllt."""
         p = self.store.project(pid)
         items, _ = self._pool_items(pid, p)
+        all_visible = [it for it in items if not it["hidden_by"]]
+        langs = languages([it for it in all_visible if status_of(it) == "open"])
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         visible = [it for it in items if not it["hidden_by"]]
         if status == "hidden":
             shown = [it for it in items if it["hidden_by"]]
@@ -643,7 +673,11 @@ class ResearchService:
             shown = [it for it in visible if status_of(it) == status]
         else:
             shown = visible
-        return {"items": shown, "visible": len(visible),
+        if status != "borderline":
+            # abwechselnd in genau der Liste, die gezeigt wird – sonst rückten ausgeblendete oder schon entschiedene
+            # Treffer die übrigen einer Quelle nach hinten
+            shown = balanced(shown)
+        return {"items": shown, "visible": len(visible), "lang": lang, "languages": langs,
                 "counts": dict(Counter(status_of(it) for it in visible)),
                 "ai_counts": dict(Counter((it.get("ai") or {}).get("label") or "none" for it in visible
                                           if status_of(it) == "open")),
@@ -661,6 +695,10 @@ class ResearchService:
         current = s.get("current_reviewer") or ""
         return current if current in (s.get("reviewers") or []) else self.config.user_name
 
+    def _folder_slots(self, pid: int) -> set[int]:
+        """Nummern der Ordner, die unter „Ziel & Ordner“ angelegt sind."""
+        return {int(f["slot"]) for f in (self.store.project(pid).get("folder_map") or []) if str(f.get("slot", "")).isdigit()}
+
     def _decision_row(self, pid: int, rid: int, status: str, folder, reason: str, by: str | None,
                       borderline: bool | None, borderline_reason: str | None, ai: dict, ai_shown: bool | None,
                       method: str, batch: str = "") -> dict:
@@ -671,6 +709,9 @@ class ResearchService:
                 raise ResearchError("Beim Aufnehmen fehlt der Ordner.")
             if int(folder) not in FOLDER_SLOTS:
                 raise ResearchError(f"Ordner 1–{export_mod.MAX_FOLDERS}.")
+            if int(folder) not in self._folder_slots(pid):
+                # Sonst landen Treffer in einem Ordner ohne Sammlung und fehlen bei der Übergabe
+                raise ResearchError(f"Ordner {int(folder)} gibt es nicht. Lege ihn zuerst unter „Ziel & Ordner“ an.")
         else:
             folder = None
         if method not in self.METHODS:
@@ -715,6 +756,8 @@ class ResearchService:
         „rückgängig“ nimmt die ganze Verschiebung zurück."""
         if src == dst or src not in FOLDER_SLOTS or dst not in FOLDER_SLOTS:
             raise ResearchError("Ungültige Ordner zum Verschieben.")
+        if dst not in self._folder_slots(pid):
+            raise ResearchError(f"Ordner {dst} gibt es nicht. Lege ihn zuerst unter „Ziel & Ordner“ an.")
         current = [d for d in self.store.current_decisions(pid).values() if d["status"] == "include" and d["folder"] == src]
         if not current:
             return {"moved": 0}
@@ -797,10 +840,13 @@ class ResearchService:
             visible = [it for it in visible if status_of(it) == "open"]
         return visible
 
-    def _ai_candidates(self, pid: int, scope: str, redo: str = "", since: str = "") -> list[dict]:
+    def _ai_candidates(self, pid: int, scope: str, redo: str = "", since: str = "", lang: str = "") -> list[dict]:
         """Noch nie gefragt; mit ``redo`` auch vor ``since`` Gefragte. Was im laufenden Durchgang schon gefragt wurde
-        (at >= since), kommt nicht noch einmal – so endet jeder Durchgang, auch bei ungültigen Antworten."""
+        (at >= since), kommt nicht noch einmal – so endet jeder Durchgang, auch bei ungültigen Antworten. Reihenfolge:
+        Quellen abwechselnd; lang: nur diese Sprache(n)."""
         items, _ = self._pool_items(pid)
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
 
         def todo(it):
@@ -811,12 +857,17 @@ class ResearchService:
                 return False
             return redo == "all" or not a["label"]
 
-        return [it for it in self._ai_scope(items, scope) if todo(it)]
+        # abwechselnd erst unter den Treffern, die wirklich drankommen (ohne ausgeblendete und schon gefragte)
+        return balanced([it for it in self._ai_scope(items, scope) if todo(it)])
 
-    def ai_plan(self, pid: int) -> dict:
-        """Je Umfang: noch nicht gefragt (new), ohne gültige Antwort (failed), mit Vorschlag (done)."""
+    def ai_plan(self, pid: int, lang: str = "") -> dict:
+        """Je Umfang: noch nicht gefragt (new), ohne gültige Antwort (failed), mit Vorschlag (done). lang: nur diese
+        Sprache(n); ``languages``: die Sprachen der offenen Treffer (für die Auswahl)."""
         self.store.project(pid)
         items, _ = self._pool_items(pid)
+        langs = languages([it for it in self._ai_scope(items, "open")])
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
 
         def kind(it):
@@ -832,11 +883,12 @@ class ResearchService:
                 tok[kind(it)] += ai_mod.item_tokens(it)
             scopes[scope] = {**{k: c[k] for k in ("new", "failed", "done")}, "tokens": {k: tok[k] for k in ("new", "failed", "done")}}
         p = self.store.project(pid)
-        return {"scopes": scopes, "batch": ai_mod.BATCH, "system_tokens": ai_mod.screening_system_tokens(p),
+        return {"scopes": scopes, "lang": lang, "languages": langs, "batch": ai_mod.BATCH,
+                "system_tokens": ai_mod.screening_system_tokens(p),
                 "out_per_record": ai_mod.OUT_PER_RECORD, **self.ai_status()}
 
     def ai_screen(self, pid: int, limit: int = ai_mod.BATCH, scope: str = "open", redo: str = "",
-                  since: str | None = None) -> dict:
+                  since: str | None = None, lang: str = "") -> dict:
         """Ein Stapel KI-Vorschläge. Die Oberfläche ruft wieder (mit dem zurückgegebenen ``since``), bis ``remaining``
         null ist."""
         chat = self._require_chat()
@@ -846,7 +898,7 @@ class ResearchService:
             raise ResearchError(f"Unbekannte Wiederholung: {redo}")
         since = since or now()
         p = self.store.project(pid)
-        todo = self._ai_candidates(pid, scope, redo, since)
+        todo = self._ai_candidates(pid, scope, redo, since, lang)
         batch = todo[:max(1, min(limit, 50))]
         if not batch:
             return {"processed": 0, "remaining": 0, "counts": {}, "since": since, **self.ai_status()}
@@ -860,7 +912,7 @@ class ResearchService:
         self.store.set_ai_suggestions(pid, rows, model)
         counts = dict(Counter(r["label"] or "keine Antwort" for r in rows))
         self.store.log(pid, "ai_screening", model=model, records=len(rows), counts=counts, used=spent)
-        remaining = len(self._ai_candidates(pid, scope, redo, since))
+        remaining = len(self._ai_candidates(pid, scope, redo, since, lang))
         return {"processed": len(rows), "remaining": remaining, "counts": counts, "since": since, "used": spent,
                 **self.ai_status()}
 
@@ -975,8 +1027,14 @@ class ResearchService:
             out.append({**{k: it[k] for k in ("id", "title", "authors", "year", "journal", "doi", "zotero_key", "zotero_lib")},
                         "folder": it["decision"].get("folder"), "state": protocol.fulltext_state(r), "reason": r.get("reason", ""),
                         "by": r.get("by", ""), "at": r.get("at", ""), "has_file": bool(r.get("has_file")),
-                        "set_aside": bool(r.get("removed_at"))})
+                        "set_aside": bool(r.get("removed_at")), "found_via": r.get("found_via", ""),
+                        "found_url": r.get("found_url", ""), "find_note": r.get("find_note", ""),
+                        "find_at": r.get("find_at", ""), "publisher": publisher(it.get("doi"))})
+        searchable = [x for x in out if x["zotero_key"] and not x["has_file"] and not x["set_aside"]]
         return {"items": out, "counts": dict(Counter(x["state"] for x in out)), "zotero_error": error,
+                "find": {"open": sum(1 for x in searchable if not x["find_at"]),
+                         "tried": sum(1 for x in searchable if x["find_at"]),
+                         "found": dict(Counter(x["found_via"] for x in out if x["found_via"]))},
                 "reasons": [x.strip() for x in p["criteria_out"].splitlines() if x.strip()],
                 "to_set_aside": sum(1 for x in out if x["state"] == "exclude" and not x["set_aside"] and x["id"] in linked)}
 
@@ -1014,6 +1072,51 @@ class ResearchService:
         self.store.mark_fulltext_removed(pid, done)
         self.store.log(pid, "fulltext_set_aside", library=lib, done=len(done), failed=len(failed))
         return {"done": len(done), "failed": failed, "tag": SET_ASIDE_TAG}
+
+    # ------------------------------------------------------------------------------------------ Volltexte suchen
+    def finder(self) -> Finder:
+        """Volltextsuche mit den Schlüsseln und der Kontaktadresse der Recherche (auch für Index → Texte ohne PDF)."""
+        return self._finder()
+
+    def _finder(self) -> Finder:
+        if getattr(self, "_ft_finder", None) is None:
+            self._ft_finder = Finder(self.http, self.pdf_text or (lambda data, pages: ""), mailto=self.config.email or None,
+                                     openalex_key=self.keys.get(KEY_OPENALEX), s2_key=self.keys.get(KEY_SEMANTICSCHOLAR),
+                                     transport=self.download_transport, sleep=self.sleep)
+        return self._ft_finder
+
+    def find_fulltexts(self, pid: int, limit: int = 4, zotero: bool = True, add_doi: bool = True,
+                       again: bool = False) -> dict:
+        """„Volltexte suchen“ für eingeschlossene Treffer mit Zotero-Eintrag ohne Volltext – je Aufruf ein kleiner
+        Stapel (die Oberfläche ruft wiederholt auf und zeigt den Fortschritt). Je Treffer: 1. DOI ergänzen (OpenAlex,
+        Crossref; auch in Zotero eintragen), 2. Zotero selbst suchen lassen (Hochschulzugang; braucht das Plugin),
+        3. freie Fassungen suchen, prüfen und anhängen. again: schon versuchte nochmals."""
+        p = self.store.project(pid)
+        port = self.zotero_port(p["zotero_backend"])
+        if again:  # erster Aufruf von „Nochmals suchen“: bisher erfolglose wieder als offen
+            self.store.reset_fulltext_find(pid)
+        items, _ = self._pool_items(pid, p)
+        rows = self.store.fulltexts(pid)
+        todo = []
+        for it in items:
+            r = rows.get(it["id"]) or {}
+            if status_of(it) != "include" or not it["zotero_key"] or r.get("has_file") or r.get("removed_at"):
+                continue
+            if r.get("find_at"):
+                continue
+            todo.append(it)
+        batch = todo[:max(1, min(int(limit), 10))]
+        targets = [Target(it["id"], it["zotero_lib"] or p["target_library"], it["zotero_key"], it.get("title") or "",
+                          it.get("year"), it.get("doi") or "", it.get("url") or "") for it in batch]
+        results, zotero_state, counts = find_and_attach(port, self._finder(), targets, zotero=zotero, add_doi=add_doi)
+        for r in results:
+            if r.doi_added:
+                rec = self.store.record(pid, r.ref)
+                self.store.update_record_data(rec["id"], {**rec["data"], "doi": r.doi_added})
+            self.store.set_fulltext_find(pid, r.ref, r.source, r.url, r.note, r.found)
+        self.store.log(pid, "fulltext_find", processed=len(batch), zotero=zotero_state or "on", **dict(counts))
+        return {"processed": len(batch), "remaining": len(todo) - len(batch), "run": dict(counts),
+                "zotero": zotero_state, **self.fulltext(pid, refresh="")}
 
     def flow(self, pid: int, language: str = "de") -> dict:
         data = protocol.flow(self, pid)
@@ -1066,7 +1169,8 @@ class ResearchService:
         p = self.store.project(pid)
         port = self.zotero_port(backend or p["zotero_backend"])
         return export_mod.execute(self.store, pid, port, confirm=confirm,
-                                  crossref=self.crossref() if crossref else None)
+                                  crossref=self.crossref() if crossref else None,
+                                  finder=self._finder() if crossref else None)
 
     def protocol(self, pid: int, kind: str = "md") -> tuple[str, str, str]:
         """(Inhalt, Dateiname, MIME-Typ)"""

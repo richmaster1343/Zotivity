@@ -147,6 +147,14 @@ CREATE TABLE IF NOT EXISTS removed_items(
 CREATE TABLE IF NOT EXISTS duplicate_choices(
     work TEXT PRIMARY KEY, mode TEXT, lib TEXT, item_key TEXT, updated_at REAL
 );
+-- „Volltexte suchen“ für Korpus-Texte ohne PDF (index/fulltexts.py): letzter Versuch je Eintrag
+CREATE TABLE IF NOT EXISTS fulltext_finds(
+    lib TEXT, key TEXT, found INTEGER, source TEXT, url TEXT, note TEXT, at REAL, PRIMARY KEY(lib, key)
+);
+-- Vorprüfung auf Scans (index/scans.py): Ergebnis je Anhang und Fassung der Datei (md5 laut Zotero)
+CREATE TABLE IF NOT EXISTS scan_probes(
+    lib TEXT, key TEXT, md5 TEXT, pages INTEGER, scan INTEGER, at REAL, PRIMARY KEY(lib, key)
+);
 -- Verlauf der Indexierläufe (nur Läufe mit Arbeit, Fehler oder Abbruch; reine Prüfungen nicht)
 CREATE TABLE IF NOT EXISTS index_runs(
     id INTEGER PRIMARY KEY, started_at REAL, finished_at REAL, status TEXT, trigger TEXT, title TEXT,
@@ -510,6 +518,33 @@ class Store:
             for row in self.con.execute(f"SELECT * FROM items WHERE {q}", params):
                 out[(row["lib"], row["key"])] = _item_row(row)
         return out
+
+    # -- Volltexte suchen (Texte ohne PDF) ---------------------------------------------------------------------------
+    def fulltext_finds(self, keys: Iterable[tuple[str, str]] | None = None) -> dict[tuple[str, str], dict]:
+        """Letzter Versuch je Eintrag; keys: nur diese (sonst alle)."""
+        rows = self.con.execute("SELECT * FROM fulltext_finds").fetchall()
+        wanted = set(keys) if keys is not None else None
+        return {(r["lib"], r["key"]): dict(r) for r in rows if wanted is None or (r["lib"], r["key"]) in wanted}
+
+    def set_fulltext_find(self, lib: str, key: str, found: bool, source: str = "", url: str = "", note: str = "") -> None:
+        with self.write() as con:
+            con.execute("INSERT OR REPLACE INTO fulltext_finds VALUES(?,?,?,?,?,?,?)",
+                        (lib, key, int(bool(found)), source, url, note, time.time()))
+
+    def scan_probes(self) -> dict[tuple[str, str], dict]:
+        return {(r["lib"], r["key"]): dict(r) for r in self.con.execute("SELECT * FROM scan_probes")}
+
+    def set_scan_probes(self, rows: list[tuple[str, str, str, int, bool]]) -> None:
+        """rows: (lib, key, md5, Seiten, Scan?)."""
+        now = time.time()
+        with self.write() as con:
+            con.executemany("INSERT OR REPLACE INTO scan_probes VALUES(?,?,?,?,?,?)",
+                            [(lib, key, md5 or "", pages, int(bool(scan)), now) for lib, key, md5, pages, scan in rows])
+
+    def forget_fulltext_finds(self, keys: Iterable[tuple[str, str]]) -> None:
+        """„Nochmals suchen“: diese Einträge gelten wieder als nicht versucht."""
+        with self.write() as con:
+            con.executemany("DELETE FROM fulltext_finds WHERE lib=? AND key=?", list(keys))
 
     _REMOVED_COLS = ("lib", "key", "item_type", "title", "creators", "creator_summary", "year", "date", "publication",
                      "doi", "data")
@@ -884,11 +919,32 @@ class Store:
         out = [{**dict(r), "bbox": json.loads(r["bbox"])} for r in rows]
         return out if items is None else [r for r in out if (r["lib"], r["item_key"]) in items]
 
+    def described_figures(self, fkeys: Iterable[str]) -> set[str]:
+        """Welche dieser Abbildungen schon eine Beschreibung haben."""
+        keys = [k for k in set(fkeys) if k]
+        out: set[str] = set()
+        for i in range(0, len(keys), 500):
+            batch = keys[i:i + 500]
+            out |= {r[0] for r in self.con.execute(
+                f"SELECT fkey FROM figure_texts WHERE fkey IN ({','.join('?' * len(batch))})", batch)}
+        return out
+
+    def figures_without_image(self, items: set[tuple[str, str]] | None = None) -> list[dict]:
+        """Abbildungen, deren Beschreibung ohne Bild entstand (nur aus Bildunterschrift und Text), samt Pfad."""
+        rows = self.con.execute(
+            "SELECT f.*, a.path, a.parent FROM figures f JOIN attachments a ON a.lib=f.lib AND a.key=f.att_key"
+            " JOIN figure_texts t ON t.fkey=f.fkey WHERE COALESCE(t.with_image, 0)=0"
+            " ORDER BY f.lib, f.att_key, f.n").fetchall()
+        out = [{**dict(r), "bbox": json.loads(r["bbox"])} for r in rows]
+        return out if items is None else [r for r in out if (r["lib"], r["item_key"]) in items]
+
     def figure_stats(self, items: set[tuple[str, str]] | None = None) -> dict:
-        rows = self.con.execute("SELECT f.lib, f.item_key, t.fkey IS NOT NULL AS described FROM figures f"
+        rows = self.con.execute("SELECT f.lib, f.item_key, t.fkey IS NOT NULL AS described,"
+                                " t.fkey IS NOT NULL AND COALESCE(t.with_image, 0)=0 AS no_image FROM figures f"
                                 " LEFT JOIN figure_texts t ON t.fkey=f.fkey").fetchall()
         rows = [r for r in rows if items is None or (r["lib"], r["item_key"]) in items]
         return {"figures": len(rows), "described": sum(1 for r in rows if r["described"]),
+                "without_image": sum(1 for r in rows if r["no_image"]),
                 "texts": len({(r["lib"], r["item_key"]) for r in rows})}
 
     def set_figure_description(self, fkey: str, description: str, model: str, with_image: bool) -> None:

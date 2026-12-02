@@ -6,7 +6,7 @@ import * as api from '../../core/api.js';
 import { t, language } from '../../core/i18n.js';
 import { fmtInt, copyToClipboard } from '../../core/util.js';
 import { btn, card, field, segmented, checkbox, notice, badge, emptyState, spinner, textArea, textInput } from '../../ui/components.js';
-import { R, rs, enc, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, loadProject, aiInfo, tokenText, noteUsage, saveLater, saveState, targetName } from './common.js';
+import { R, rs, enc, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, loadProject, aiInfo, tokenText, noteUsage, saveLater, saveState, targetName, openTab } from './common.js';
 import { estimateLine } from './project.js';
 
 const hst = () => ui('rs-handover', { backend: null, crossref: true, status: {}, preview: null });
@@ -72,7 +72,7 @@ function confirmExport(plan) {
         h('li', null, tot.new === 1 ? t('1 Eintrag neu anlegen (Schlagwort „litsearch“)') : t('{n} Einträge neu anlegen (Schlagwort „litsearch“)', { n: fmtInt(tot.new) })),
         h('li', null, tot.link === 1 ? t('1 vorhandenen Eintrag dem Ordner zuordnen') : t('{n} vorhandene Einträge den Ordnern zuordnen', { n: fmtInt(tot.link) })),
         plan.create_collections.length ? h('li', null, t('Sammlungen anlegen: {c}', { c: plan.create_collections.join(', ') })) : null),
-      checkbox({ checked: st.crossref, label: t('Angaben vorher über Crossref vervollständigen (Band, Heft, Seiten, Vornamen)'), onChange: v => { st.crossref = v; update(); } }),
+      checkbox({ checked: st.crossref, label: t('Angaben vorher vervollständigen: fehlende DOI (OpenAlex, Crossref), Band, Heft, Seiten, Vornamen'), onChange: v => { st.crossref = v; update(); } }),
       notice('warning', t('Das schreibt in deine Zotero-Bibliothek. Rückgängig nur in Zotero selbst.'))),
     actions: () => [{ label: t('Abbrechen'), onClick: closeModal },
       { label: t('Jetzt nach Zotero schreiben'), kind: 'primary', icon: 'send', busy: isBusy('export'), onClick: doIt }],
@@ -108,7 +108,8 @@ function zoteroCard() {
     const tot = plan.totals;
     body = h('div', { class: 'stack' },
       folderTable(plan),
-      plan.unassigned.length ? notice('warning', t('{n} eingeschlossene Treffer haben keinen zugeordneten Ordner und werden nicht übertragen.', { n: plan.unassigned.length })) : null,
+      plan.unassigned.length ? notice('warning', t('{n} eingeschlossene Treffer haben keinen zugeordneten Ordner und werden nicht übertragen.', { n: plan.unassigned.length }),
+        h('div', { class: 'notice-actions' }, btn(t('Zu „Ziel & Ordner“'), { size: 'sm', icon: 'folder', onClick: () => openTab('folders') }))) : null,
       !plan.can_write ? notice('warning', backend === 'local'
         ? h('div', null, t('Schreiben in Zotero ist noch nicht freigegeben.'), h('div', { class: 'notice-actions' }, btn(t('Freigabe in Zotero anfordern'), { size: 'sm', busy: isBusy('authorize'), onClick: authorize })))
         : t('Der API-Schlüssel darf in diese Bibliothek nicht schreiben.')) : null,
