@@ -67,8 +67,8 @@ def test_llm_choice_healed_on_start(zengine):
     zengine.settings_store.update({"llm": {"provider": "anthropic", "helper_provider": "anthropic"}})
     create_app(zengine)
     llm = zengine.settings.llm
-    assert (llm.provider, llm.model) == ("gemini", "gemini-pro-latest")
-    assert (llm.helper_provider, llm.helper_model) == ("gemini", "gemini-flash-latest")
+    assert (llm.provider, llm.model) == ("gemini", "gemini-4-hydrogen")
+    assert (llm.helper_provider, llm.helper_model) == ("gemini", "gemini-3.8-flash")
 
 
 def test_update_check_and_defaults(client, tmp_path, monkeypatch):
@@ -252,13 +252,52 @@ def test_plugin_index_creates_corpus(client):
     assert [c["name"] for c in client.get("/api/corpora").json()["corpora"]].count("Soziale Arbeit") == 1
 
 
+def test_plugin_index_items_asks_for_corpus(zengine, fake_zotero, monkeypatch):
+    """Einträge ohne Korpus: nicht indexieren, sondern im Programmfenster nach dem Korpus fragen; die übrigen sofort –
+    auch neue Einträge, die Zotivity noch nicht kennt (Sammlungen laut Plugin)."""
+    build_library(fake_zotero)
+    run_index(zengine)
+    monkeypatch.setattr("zotivity.server.app.ollama_available", lambda url: False)
+    c = zengine.store.corpora()[0]
+    zengine.store.update_corpus(c["id"], sources=["users/0:COLB0002"])
+    fake_zotero.add_item("ITEMD001", "Fallakten digital", "Keller", "2025", collections=["COLB0002"])
+    fake_zotero.add_pdf("ATTD0001", "ITEMD001", ["Digitale Fallakten in der Sozialen Arbeit. " * 40])
+    fake_zotero.add_item("ITEME001", "Jugend online", "Huber", "2023", collections=["COLC0003"])
+    fake_zotero.add_pdf("ATTE0001", "ITEME001", ["Jugendliche und soziale Medien im Alltag. " * 40])
+    opened = []
+    app = create_app(zengine, on_open_ui=lambda p: opened.append(p) or True)
+    with TestClient(app) as cl:
+        body = {"items": ["users/0:ITEMD001", "users/0:ITEME001"],
+                "item_collections": {"users/0:ITEMD001": ["COLB0002"], "users/0:ITEME001": ["COLC0003"]},
+                "titles": {"users/0:ITEME001": "Huber 2023 – Jugend online"}}
+        r = cl.post("/api/plugin/index", json=body, headers=H).json()
+        assert r["known"] == 1 and r["orphans"] == 1 and r["corpora"] == ["Alles"]
+        assert r["needs_corpus"] and r["shown"] and opened == [{"assign": r["assign"]}]
+        assert wait_job(cl, r["id"])["counters"]["docs_total"] == 1
+        assert zengine.store.attachment("users/0", "ATTD0001")["status"] == "indexed"
+        assert zengine.store.attachment("users/0", "ATTE0001")["status"] == "pending"
+        a = cl.get(f"/api/plugin/assign/{r['assign']}").json()
+        assert [(x["ref"], x["corpora"]) for x in a["items"]] == [("users/0:ITEME001", [])]
+        assert a["items"][0]["label"] == "Jugend online"  # inzwischen abgeglichen: Titel aus dem Index
+        # Korpus gewählt (wie der Dialog): aufnehmen, dann genau diesen Eintrag indexieren
+        cl.post(f"/api/corpora/{c['id']}/items", json={"items": [{"lib": "users/0", "key": "ITEME001"}]}, headers=H)
+        job = cl.post("/api/index/run", json={"sync": True, "items": ["users/0:ITEME001"]}, headers=H).json()
+        assert wait_job(cl, job["id"])["counters"]["docs_total"] == 1
+        assert cl.delete(f"/api/plugin/assign/{r['assign']}", headers=H).json() == {"done": r["assign"]}
+        assert cl.get(f"/api/plugin/assign/{r['assign']}").status_code == 404
+        # Älteres Plugin (Bibliothek + Schlüssel): Eintrag im Korpus → sofort, ohne Fenster
+        r = cl.post("/api/plugin/index", json={"lib": "users/0", "items": ["ITEME001"]}, headers=H).json()
+        assert r["known"] == 1 and not r.get("needs_corpus") and len(opened) == 1
+        wait_job(cl, r["id"])
+
+
 def test_setup_and_provider_switch(client):
     steps = {s["id"]: s for s in client.get("/api/setup").json()["steps"]}
     assert steps["zotero"]["done"] and steps["corpus"]["done"] and steps["index"]["done"]
     assert not steps["llm"]["done"] and "Anthropic" in steps["llm"]["detail"]
     r = client.put("/api/keys/gemini", json={"key": "AIza-test-1234"}, headers=H).json()
-    assert r["switched"] == {"provider": "Google Gemini", "model": "gemini-pro-latest",
-                             "helper_model": "gemini-flash-latest"}
+    assert r["switched"] == {"provider": "Google Gemini", "model": "gemini-4-hydrogen",
+                             "helper_model": "gemini-3.8-flash"}
     llm = client.get("/api/settings").json()["llm"]
     assert (llm["provider"], llm["helper_provider"]) == ("gemini", "gemini")
     # Weiterer Schlüssel ändert die funktionierende Auswahl nicht
@@ -311,7 +350,7 @@ def test_research_errors_follow_the_interface_language(client):
 
 def test_provider_models_without_key_use_catalog(client):
     r = client.get("/api/providers/gemini/models").json()
-    assert r["loaded"] is False and r["models"][0] == "gemini-pro-latest" and r["default_main"] == "gemini-pro-latest"
+    assert r["loaded"] is False and r["models"][0] == "gemini-pro-latest" and r["default_main"] == "gemini-4-hydrogen"
 
 
 def test_plugin_package(client):
@@ -323,3 +362,26 @@ def test_plugin_package(client):
     assert manifest["applications"]["zotero"]["id"] == "zotivity@zotivity.local"
     assert manifest["applications"]["zotero"]["update_url"].startswith("https:")
     assert "content/icon.svg" in names
+
+
+def test_costs_and_model_info_endpoints(client):
+    from zotivity import usage_log
+
+    assert usage_log.enabled()  # der Dienst schaltet das Protokoll ein
+    usage_log.record("anthropic", "claude-sonnet-5-5", task="Fragen", input_tokens=1_000_000, output_tokens=100_000)
+    st = client.get("/api/status").json()
+    assert st["costs"]["cost"]["USD"] == pytest.approx(3.0) and st["costs"]["models"][0]["model"] == "claude-sonnet-5-5"
+    u = client.get("/api/usage").json()
+    assert u["enabled"] and u["periods"]["session"]["cost"]["USD"] == pytest.approx(3.0)
+    u = client.put("/api/usage/since", json={"since": "now"}, headers=H).json()
+    assert u["since"] and u["periods"]["total"]["requests"] == 0
+    assert client.put("/api/usage/since", json={"since": None}, headers=H).json()["periods"]["total"]["requests"] == 1
+    mi = client.get("/api/model-info").json()
+    assert mi["status"]["origin"] == "eingebaut" and mi["auto_cap"] == 64000 and mi["recommendations"]["items"]
+    f = client.get("/api/model-info/model", params={"provider": "anthropic", "model": "claude-haiku-5-5"}).json()
+    assert f["auto"] == 64000 and f["price"]["source"] == "modell-infos" and f["recommended"][0]["role"] == "helper"
+    client.put("/api/settings", json={"llm": {"prices": {"claude-haiku-5-5": [1.0, 2.0, 0.1]}}}, headers=H)
+    f = client.get("/api/model-info/model", params={"provider": "anthropic", "model": "claude-haiku-5-5"}).json()
+    assert f["price"]["source"] == "eigene" and f["info_price"]["input"] == 0.1 and f["deprecated"] is None
+    r = client.post("/api/model-info/refresh", headers=H).json()  # Quelle fehlt im Test: bisherige Fassung bleibt
+    assert r["error"] and r["origin"] == "eingebaut"

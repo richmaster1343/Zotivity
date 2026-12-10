@@ -76,7 +76,17 @@ There are two roles:
 - The **main model** writes answers, outlines and the text of the literature review – a strong model pays off here.
 - The **helper model** phrases search queries and pre-selects texts – it may be cheap and fast.
 
-**Reasoning depth** determines how thoroughly the model "thinks" before answering. Higher is better for difficult questions but slower and more expensive. **Test connection** sends a short test request. Optionally, prices per model can be entered; the literature review uses them to estimate costs.
+**Reasoning depth** determines how thoroughly the model "thinks" before answering. Higher is better for difficult questions but slower and more expensive. **Test connection** sends a short test request.
+
+### Recommendations, costs and output limit
+
+For each provider, Zotivity shows a **recommended** main and helper model with reasoning depth and a short reason; **Use recommendation** sets both. The recommendations are based on benchmarks (e.g. FACTS Grounding for faithful, source-based writing), the providers' prices and experience with Zotivity, and are checked by hand. If a model is being shut down, Zotivity warns with the date and offers the successor.
+
+**Prices:** Zotivity knows the prices of common models (USD per 1M tokens, also for cache reads) from the **model info** – a file in the Zotivity repository on GitHub that is updated weekly from the public LiteLLM price list. At start-up Zotivity fetches it at most once a day; switch this off or fetch by hand under Settings → Language models → **Prices, limits and recommendations**. Your own prices at the model take precedence, e.g. for a university server or in CHF.
+
+**Costs (estimate):** The card under Settings → Language models shows the estimated costs for this session, this week, this month and in total, plus calls and tokens per model (for output, where the provider reports it, the share used for thinking). The status bar shows the costs of the session; a click leads to the card. **Start counting again today** restarts "Total"; nothing is deleted. Costs use the price at the time of the call; if none was known then, today's price (marked with *). All costs are estimates – the provider's bill is what counts. Only numbers are stored, no texts.
+
+**Max. output tokens** (Settings → Expert → Language model) is set to **Automatic**. With all providers, the model's thinking counts towards the output limit: if it is too small, the model uses up the limit thinking and sections stay empty. "Automatic" uses the model's maximum (at most 64,000 tokens, unknown 16,000), learns from recent calls how much it thinks for literature reviews, and lowers the value if a server allows less. A high limit costs nothing extra – you only pay for what the model actually thinks and writes. A fixed number is a hard cap. If a section is missing because thinking used up the limit, the check says so and names what helps.
 
 ### Embedding model
 
@@ -127,7 +137,9 @@ The vectors of a model only fit that model – that is why each model has its ow
 Both are optional.
 
 - **Write access** lets Zotivity save evaluation sheets as notes on items and create collections for the literature review. After **Allow write access**, Zotero asks in a dialog of its own. Choose **"Remember my decision"** there, otherwise the permission only lasts until the next restart. If the dialog is hidden behind other windows, click Zotero in the taskbar.
-- The **Zotero plugin** adds the right-click menu "Zotivity" to Zotero (index, ask, literature review for collections and items) and starts Zotivity together with Zotero. Installation: **Settings → Zotero and export → Save plugin**, then in Zotero **Tools → Plugins → gear icon → Install Plugin From File**.
+- The **Zotero plugin** adds the right-click menu "Zotivity" to Zotero (index, ask, literature review for collections and items) and starts Zotivity together with Zotero. Installation: **Settings → Zotero and export → Save plugin**, then in Zotero **Tools → Plugins → gear icon → Install Plugin From File**. The full-text search needs the plugin from version 1.3.1: only then does Zotero search itself. If it is missing or older, Zotivity points this out before the search.
+- **Index selected items** (right-click in Zotero) indexes exactly these items, not the other texts of the corpora. If an item is in no knowledge corpus, Zotivity asks where it belongs: choose an existing corpus (the item is added to it), create a **New corpus …** or **Index without a corpus**. Without a corpus an item cannot be chosen in Ask or in the literature review – only in Zotero via right-click → Zotivity → "Ask about selected items …". The message in Zotero names the corpora the items are in. Plugin from version 1.3.6; the setup shows older plugins as outdated.
+- **Ask about selected items** (right-click in Zotero) opens Ask with exactly these items. If one of them has no full text in the index, a notice above the input field says so: of these items Zotivity only knows the title and abstract. The notice gives the reason (not indexed yet, PDF without readable text, no PDF in Zotero). **Index now** reads exactly these items – if they belong to no corpus, Zotivity first asks where they go – and also rereads PDFs that could not be read before. **Find full text** searches for items without a PDF as under Index → **No PDF (metadata only)**. As soon as the texts have been read, the notice disappears. If you ask anyway, the answer is marked "Title and abstract only".
 ## Projects
 
 A project bundles corpora, chats and literature reviews for one undertaking, e.g. a master's thesis or an article. Everything is saved continuously; there is no "Save".
@@ -228,9 +240,9 @@ The right column always shows the corpus selected in the **Corpora** table (its 
 
 ### Texts without a PDF: find full texts
 
-At the bottom of the column, **No PDF (metadata only)** lists the items of the corpus without a PDF or other readable file. In the index they only appear with title and abstract. **Find full texts** searches for them in the same way as **Full texts** in Research: first Zotivity adds a missing DOI (via OpenAlex, otherwise Crossref) and enters it in Zotero. Then it lets Zotero search itself, as with "Find Full Text" – this reaches publisher versions through your institution's access (VPN) and needs the Zotivity plugin. Finally it fetches open versions (OpenAlex, Semantic Scholar, Europe PMC, arXiv, ERIC) and checks each one: really a PDF, title or DOI on the first pages. Paywalls and bot protection are not circumvented.
+At the bottom of the column, **No PDF (metadata only)** lists the items of the corpus without a PDF or other readable file. In the index they only appear with title and abstract. **Find full texts** searches for them in the same way as **Full texts** in Research: first Zotivity adds a missing DOI (via OpenAlex, otherwise Crossref or DataCite) and enters it in Zotero. Then it lets Zotero search itself, as with "Find Full Text" – this reaches publisher versions through your institution's access (VPN) and needs the Zotivity plugin. Finally it fetches open versions (OpenAlex – including other versions of the same title and repository pages –, Semantic Scholar, Europe PMC, arXiv, ERIC) and checks each one: really a PDF, title or DOI on the first pages. Paywalls and bot protection are not circumvented.
 
-PDFs found are then attached to the item in Zotero. A short synchronisation at the end brings them into Zotivity; they then appear under **Open** and are read in the next indexing run. The other items show the reason (e.g. "Zotero: nothing found; no open version known"). **Search again** tries them once more, for example with VPN switched on or after you entered a DOI in Zotero. To enter DOIs and attach PDFs, Zotivity needs write access in Zotero; if it is missing, Zotero asks the first time. The search is not possible during indexing.
+PDFs found are then attached to the item in Zotero. A short synchronisation at the end brings them into Zotivity; they then appear under **Open** and are read in the next indexing run. The other items show the reason (e.g. "Zotero: nothing found; no open version known"). **Search again** tries them once more, for example with VPN switched on or after you entered a DOI in Zotero. To enter DOIs and attach PDFs, Zotivity needs write access in Zotero; if it is missing, Zotero asks the first time. The search is not possible during indexing. If a source asks for a bot check or a login, the item is listed under **Fetch yourself** (see Research → Full texts).
 
 ### Duplicates
 
@@ -251,7 +263,7 @@ These settings are under **Settings → Index**; the gear at the top of the Inde
 - **Keep the computer awake** prevents sleep mode during indexing.
 - If the embedding service is briefly unavailable (e.g. Ollama restarted), Zotivity waits for a configurable time instead of aborting.
 - **Index backup**: after indexing runs, at most every 12 hours; the two newest are kept. It is stored in the data folder, i.e. on the same drive.
-- **Backup to a folder of your choice** (Settings → Index): copies index, projects, chats, literature reviews, database searches (`research.db`), settings and your own citation styles to a folder you choose, e.g. in switchdrive, OneDrive or on a USB stick. Automatically daily or weekly (after indexing runs and shortly after start-up) or manually with **Back up now**; the newest three are kept (adjustable). Each backup is a subfolder "Zotivity-Sicherung-date-time"; Zotivity does not touch other files in the folder. API keys are not included, they stay in the credential store. To restore: quit Zotivity and copy the files of a backup into the data folder (instructions in `WIEDERHERSTELLEN.txt` in each backup).
+- **Back up and import all data:** Settings → Program & data → **Backup** (see the Settings chapter).
 
 ### Texts without text or with errors
 
@@ -357,7 +369,7 @@ Use the checkboxes on the left to select results: **Shift+click** selects a rang
 
 ## Ask
 
-In **Ask** you put questions in your own words. Zotivity looks for matching passages in the selected corpora and has the language model write an answer from them. The model may only use what the passages say; every statement carries a number as citation.
+In **Ask** you put questions in your own words. Zotivity looks for matching passages in the selected corpora and has the language model write an answer from them. The model may only use what the passages say; every statement carries a number as citation. The list of chats shows the date and time of creation, each question in the chat its time.
 
 ### What is searched
 
@@ -457,7 +469,9 @@ The **pool** holds all records without duplicates (DOI, PMID, OpenAlex ID, acces
 
 ### AI suggestions
 
-AI suggestions are optional: in screening (relevant with a folder suggestion, not relevant, borderline case – each with the criterion and a one-sentence reason), for databases from the research question, for concept blocks, for subfolders (from the research question, the titles in the pool and those of included works) and for the report. Database search uses the model of the **pre-selection in literature reviews** (Settings → Expert → Literature review: helper or main model) with its reasoning depth. Only title, journal, year and abstract of the records plus the project text are sent – nothing from Zotero and no full texts. Before each run the app shows the estimated tokens and – with prices entered – the costs; a run can be stopped. The **AI suggestions** switch hides the suggestions (blind screening). A suggestion never replaces the decision; both are logged.
+AI suggestions are optional: in screening (relevant with a folder suggestion, not relevant, borderline case – each with the criterion and a one-sentence reason), for databases from the research question, for concept blocks, for subfolders (from the research question, the titles in the pool and those of included works) and for the report. Database search uses the model of the **pre-selection in literature reviews** (Settings → Expert → Literature review: helper or main model) with its reasoning depth. Only title, journal, year and abstract of the records plus the project text are sent – nothing from Zotero and no full texts. Before each run the app shows the estimated tokens and – if a price is known – the costs; a run can be stopped. The **AI suggestions** switch hides the suggestions (blind screening). A suggestion never replaces the decision; both are logged.
+
+So that no suggestion ends up on the wrong record, Zotivity numbers the records in each batch and has the model repeat the first words of the title with each number. If the title does not fit the number, the answer is discarded; Zotivity asks once more for records without a valid answer and reports the rest after the run (**Assess again …**). Suggestions from earlier runs in which answers were missing may be mixed up: the bar shows them as **uncertain matches**; a click has them assessed again.
 
 ### Handover and log
 
@@ -473,11 +487,13 @@ For each text you set **Include**, **Exclude** (with reason) or **Not retrievabl
 
 **Find full texts** (card on the right) fetches missing PDFs for texts already in Zotero – in batches, with progress and **Stop**. For each text in three steps:
 
-1. **Add the DOI:** if it is missing (almost always for records from ERIC), Zotivity looks it up via OpenAlex by title and year, otherwise via Crossref, and writes it to Zotero. Without a DOI even Zotero's own search finds little.
+1. **Add the DOI:** if it is missing (almost always for records from ERIC), Zotivity looks it up via OpenAlex by title and year, otherwise via Crossref, finally via DataCite (repositories, reports), and writes it to Zotero. Without a DOI even Zotero's own search finds little.
 2. **Let Zotero search itself:** like "Find Full Text" in Zotero – with its rules per publisher, your institution's access (VPN, proxy) and Zotero's own browser. This needs the Zotivity plugin from version 1.3.1 (Settings → Zotero and export → Save plugin, install it again in Zotero) and Zotero on this computer.
-3. **Open versions:** all open locations at OpenAlex (repositories included), Semantic Scholar, Europe PMC, arXiv and ERIC. Every PDF is checked – really a PDF, the title (or DOI) on the first pages – and attached as "Full Text PDF" with its source address.
+3. **Open versions:** all open locations at OpenAlex (repositories and other versions of the same title included, such as a preprint or a copy in a university repository), Semantic Scholar, Europe PMC, arXiv and ERIC. If a location only leads to a web page instead of the PDF, Zotivity looks for the PDF link there (DSpace repositories included). ZIP files are unpacked. Every PDF is checked – really a PDF, the title (or DOI) on the first pages – and attached as "Full Text PDF" with its source address. Zotivity does not attach files over 25 MB by itself; they are listed under **Fetch yourself**.
 
-Zotivity does not circumvent paywalls or bot protection (e.g. "HTTP 403"). What is not found is listed per text with the reason, plus an overview by publisher on the right (shows where a licence is missing). **Try again** searches the unsuccessful ones again, e.g. with VPN. The handover already adds missing DOIs when creating the items in Zotero (option "Complete the details first").
+Zotivity does not circumvent paywalls or bot protection (e.g. "HTTP 403"). What is not found is listed per text with the reason, plus an overview by publisher on the right (shows where a licence is missing). **Try again** searches the unsuccessful ones again, e.g. with VPN.
+
+**Fetch yourself:** if a source asks for a bot check or a login, or the file is very large, the text is listed in the **Fetch yourself** card on the right. **Open** opens the page in your normal browser; there you complete the check, login or VPN as usual and download the PDF. **Watch downloads folder** then recognises new PDFs (ZIP included) in the downloads folder, compares title and DOI with the open texts and attaches a matching file in Zotero. If it fits several, Zotivity asks. Watching ends when all texts are covered, after one hour or with **Stop watching**; files in the folder are never deleted or moved. Both only work with your permission: the first time, a dialog explains what happens; you can switch it off and choose another folder under **Settings → Zotero and export → Fetch full texts yourself**. Without access, the library or interlibrary loan (swisscovery) can help. The handover already adds missing DOIs when creating the items in Zotero (option "Complete the details first").
 
 ## Literature review
 
@@ -485,7 +501,7 @@ The literature review leads in five steps to a fully referenced overview text. E
 
 ### 1. Keywords
 
-You enter a research question, choose the project corpora, the language of the text and the target length. Zotivity proposes a **search strategy**: many search queries in German and English, with synonyms and technical terms. They can be changed, deleted and added to – like search strings in literature databases. **Start search** searches with all queries and moves on to the next step. Afterwards, each query shows how many texts it found and how many only it found; **Repeat search** searches again after a change (the previous ticks are lost).
+You enter a research question, choose the project corpora, the language of the text and the target length. Zotivity proposes a **search strategy**: many search queries in German and English, with synonyms and technical terms. The first query is the research question itself (marked "from the question"); if the input is long – more than about 200 characters or with line breaks – Zotivity uses a short version of its core instead. All queries can be changed, deleted and added to – like search strings in literature databases. **Start search** searches with all queries and moves on to the next step. Afterwards, each query shows how many texts it found and how many only it found; **Repeat search** searches again after a change (the previous ticks are lost).
 
 ### 2. Select literature
 
@@ -493,7 +509,7 @@ The helper model proposes a selection (suggested, maybe, excluded, each with a r
 
 ### 3. Evaluate
 
-Each text is read individually – in full up to an adjustable length, otherwise the parts relevant to the question – and recorded in an **evaluation sheet**: research question, method, sample, findings, limitations and verbatim key quotations with page. Zotivity does not leave the page of a key quotation to the language model: it looks the quotation up in the text and sets the printed page number (or "o. S."). Beforehand, Zotivity shows the counted input tokens, the estimated output and reasoning tokens and – if prices are entered – the estimated costs. Sheets are reused; if you like, Zotivity also saves them as a note on the Zotero item.
+Each text is read individually – in full up to an adjustable length, otherwise the parts relevant to the question – and recorded in an **evaluation sheet**: research question, method, sample, findings, limitations and verbatim key quotations with page. Zotivity does not leave the page of a key quotation to the language model: it looks the quotation up in the text and sets the printed page number (or "o. S."). Beforehand, Zotivity shows the counted input tokens, the estimated output and reasoning tokens and – if a price is known – the estimated costs. Sheets are reused; if you like, Zotivity also saves them as a note on the Zotero item.
 
 Clicking a ticked text shows its evaluation sheet: short description, fields, key findings, key quotations and keywords, plus model, date and basis (full text or excerpts). Clicking the page of a key quotation opens the PDF in Zotero at that point. **Recreate sheet** reads only this text again and replaces the sheet (and the note in Zotero); text that has already been written stays unchanged.
 
@@ -503,7 +519,7 @@ A sheet serves all literature reviews. It remembers which version of the text it
 
 A **thematic outline** (not text by text) is created from all sheets. Headings, focus, word count and assigned texts can be adjusted, and sections can be added, moved and removed. The sections are then written one after the other; every statement is referenced to the text it comes from. Once the text is written, Zotivity switches to **Check** and shows it there.
 
-**Length:** the target length refers to the text with headings and citations – the bibliography and the "Literature search method" appendix come on top (Word's word count includes them). The outline distributes the target length across the sections; each section gets its word count as a binding upper limit. Language models still often write more. If a section runs long, the following ones get correspondingly less room (down to at most 60 % of their planned length). In the outline, each word count is followed by the number of words actually written.
+**Length:** the target length refers to the text as in the finished document: with headings and citations written out ("(Müller et al. 2020, p. 3)") – the bibliography and the "Literature search method" appendix come on top (Word's word count includes them). Zotivity counts the same way in the outline, the check and when shortening; the number matches Word as long as the citation style names author and year (with a numeric style the text is somewhat shorter in Word). The language model writes citations as short placeholders, so Zotivity converts its target. The outline distributes the target length across the sections; each section gets its word count as a binding upper limit. Language models still often write more. If a section runs long, the following ones get correspondingly less room (down to at most 60 % of their planned length). In the outline, each word count is followed by the number of words actually written.
 
 If the provider stops a section early – at the length limit (with Gemini, reasoning tokens count towards it) or because the output reproduced a longer passage verbatim (a Gemini block) – Zotivity writes it a second time right away: with more room or with the instruction to quote verbatim more briefly. To rewrite a single section, use the pencil icon in the outline; the other sections stay unchanged.
 
@@ -513,9 +529,11 @@ The check counts words and cited texts, looks up every verbatim quotation in the
 
 It also reports **incomplete sections**: stopped by the provider, with a quotation lacking its closing quotation mark, ending mid-sentence or, in addition, much shorter than planned. **Rewrite** next to the section replaces only that section. Sections more than 20 % over their planned length appear as **sections that are too long**: **Shorten** has the language model tighten a section to the length from the outline, **Shorten all** does this for all of them. Nothing new is added (the evaluation sheets are not sent along); citations and verbatim quotations stay unchanged or are dropped. The current version is replaced – read the section afterwards. If the answer is not shorter, the section stays as it was. **Check again** repeats the check without a language model, e.g. after a change to the text.
 
+**Corrected citations:** if the language model misspells a citation key by one character (e.g. a missing or swapped character) and exactly one text of the selection fits, Zotivity puts in the right key – in the outline and in the text. Page numbers after a semicolon ("p. 181; 198") are merged. The check lists such corrections under **citations corrected**. Older literature reviews are corrected like this when opened; citations that fit no text remain as a finding.
+
 **Texts deleted in Zotero:** if you delete an item in Zotero that a literature review or a saved answer cites, Zotivity keeps its short details (title, people, year, DOI). If another copy of the same work still exists – e.g. after you deleted a duplicate – the citations point to it automatically; if two identical citations then stand side by side, one remains. If no copy is left, the citation stays readable ("Author Year" instead of "n.a. n.d.") and the check reports it. Corrections made in Zotero (e.g. a name or year) appear in the citations and the bibliography automatically; they do not change the running text written by the language model.
 
-A click on a citation in the text opens a small choice: **Show in Zotero** (selects the item in Zotero) or **Open PDF in Zotero** (at the cited page). If a citation has no page, Zotivity looks in the cited text for the passage closest to the cited statement and opens the PDF there; the choice then names the PDF page. That page is only used for opening, not written into the text. With several pages ("p. 1, 9" or "12–14") the first one counts. Where citations link to in exports (Markdown, note in Zotero) is set under **Settings → Zotero and export → Citation links in exports**. Output: **Copy**, **Export** as Word, LaTeX or Markdown, or **As note in Zotero**. All exports end with the "Literature search method" listing corpora, search queries and hits.
+A click on a citation in the text opens a small choice: **Show in Zotero** (selects the item in Zotero) or **Open PDF in Zotero** (at the cited page). If a citation has no page, Zotivity looks in the cited text for the passage closest to the cited statement and opens the PDF there; the choice then names the PDF page. That page is only used for opening, not written into the text. With several pages ("p. 1, 9" or "12–14") the first one counts. Where citations link to in exports (Markdown, note in Zotero) is set under **Settings → Zotero and export → Citation links in exports**. Output: **Copy**, **Export** as Word, LaTeX or Markdown, or **As note in Zotero**. All exports end with the "Literature search method" listing corpora, search queries and hits, including when the literature review was created. The list on the left shows the date and time of creation (the tooltip also the last change).
 
 ## Export to Word and LaTeX
 
@@ -593,14 +611,14 @@ Many styles use macros in several places. If the selected part is inside such a 
 
 ## Settings
 
-- **Language models** – provider, API key, main and helper model, reasoning depth, prices.
+- **Language models** – provider, API key, main and helper model with recommendations, reasoning depth, prices, costs (estimate) and model info.
 - **Embedding** – provider (built-in, Ollama, cloud), model catalog with download and short test, name search on Hugging Face, stored indexes, model comparison; runtime (CPU threads, concurrent passages, unloading when idle, central model catalog).
 - **Index** – automatic in the background and in stages, protection for large libraries (separate process, time limit, keep awake, waiting when the embedding service is unavailable), duplicates (question, preferred library), index backup.
 - **Zotero and export** – connection, write access, notes for evaluation sheets, target of citation links in literature review exports (PDF page or Zotero item), citation style for exports (from the styles installed in Zotero, with a sample citation), marker for missing page numbers, Zotero plugin.
 - **Language** – language of the interface and the help; language of the AI output (answers, evaluation sheets, literature review). "Like the question" answers in the language of the question. Verbatim quotations always stay in the original language.
 - **Appearance** – System, Light, Grey or Dark. The title bar of the program window follows: in the colours of the interface on Windows 11, light or dark on Windows 10.
 - **Expert** – presets and all search, answer, literature review, splitting and reading values. Changed values are marked and can be reset individually. Your own presets can be shared as files.
-- **Program & data** – updates, index figures, storage locations (data, settings, logs) and Quit.
+- **Program & data** – updates, index figures, backup of all data and import, storage locations (data, settings, logs) and Quit.
 
 On first start the program window adapts to the screen and afterwards remembers its size and position. On very wide screens the content is shown at most in 16:9 format and centred.
 
@@ -609,6 +627,16 @@ On first start the program window adapts to the screen and afterwards remembers 
 New versions are published on GitHub. At start-up Zotivity asks there for the latest version and reports a new one a few seconds later; **Check for updates** asks at any time. **Update now** downloads the installer, checks its checksum (SHA-256), quits Zotivity and restarts it after installation. Settings, index, corpora and keys are kept. **Versions on GitHub** opens the page with all versions and their changes.
 
 The request goes to github.com; GitHub sees the computer's IP address, nothing else. If you do not want this, clear the checkbox **Check for updates at start-up** during installation or switch it off here. A later update from within the program keeps this choice. The update source is fixed and cannot be changed – so nobody can slip in a foreign installer through the settings.
+
+### Backup and moving to a new computer
+
+Under **Program & data → Backup** Zotivity packs everything that cannot be restored from Zotero into one ZIP file "Zotivity-Sicherung-date-time.zip": index, projects, corpora, chats, literature reviews, evaluation sheets, database searches, cost history, settings, your own citation styles and your own embedding models (only their details, not the model files). API keys are never included; they stay in the operating system's credential store.
+
+- Choose a **folder**, e.g. in switchdrive, OneDrive or on a USB stick. **Automatically** daily (after indexing runs and shortly after start-up) or weekly, or **manually only** with **Back up now**. The **two newest** are kept; earlier backup folders "Zotivity-Sicherung-…" count too and disappear one by one. Zotivity never touches other files in the folder.
+- **Disk space:** before every backup Zotivity checks the space in the folder (expected size plus 10 %, at least 200 MB). If it is only enough without the older backup, that one is deleted first – the newer one stays. If it is not enough even then, the backup stops with "needs about …, … free"; an automatic backup is skipped and reported on the start page. The card shows the size of the last backup, the free space and the expected size of the next one. In a cloud folder Zotivity only checks the disk, not the cloud quota.
+- **Import backup …** chooses a ZIP file (or an earlier backup folder); the list of backups also has **Import …**. Zotivity shows where and when it was made and warns: **all current data will be replaced.** First it saves a **safety copy** of the current data in the data folder ("Vor-Import-….zip"; it can undo the import and is deleted with the next backup after a week). If there is not enough space for it, Zotivity asks explicitly whether to import without a safety copy. Then it checks the backup (checksums, databases) and restarts; the files are only replaced at start-up. If something goes wrong, the current data stays. A backup from a newer version of Zotivity is rejected – update first. While indexing or another task is running, the import is locked.
+- **New computer:** install Zotivity and Zotero, let Zotero sync, then import the backup. Zotivity looks for configured folders (backup folder, download folder for "Fetch yourself") under the new user folder; if they are missing, the default applies and the report after the import says so. If the new computer has fewer cores, the CPU threads are set back to "automatic". Still missing afterwards: API keys (the report names the providers), the model file of the built-in embedding model (download the same model, otherwise the index does not fit), access to Zotero and the Zotero plugin – the setup shows what is open. Zotero itself is not part of the backup: with Zotero sync, Zotivity re-syncs the library without reading the texts again. Without Zotero sync, "My Library" gets new keys on the new computer – then the index does not fit.
+- For a single project there is still the project export as a `.zoty` file.
 
 ## Privacy and data
 
@@ -619,6 +647,7 @@ The request goes to github.com; GitHub sees the computer's IP address, nothing e
 - **Search** works entirely without a language model.
 - At start-up Zotivity asks GitHub for a new version (can be switched off during installation and under Settings → Program & data). Only the request itself goes to GitHub, no data from Zotivity. This is the only connection Zotivity makes on its own; the privacy policy (PRIVACY.md in the repository, also shown by the installer) lists them all.
 - API keys are stored encrypted in the operating system's credential store.
+- A **backup** (ZIP) contains full-text passages, chats, literature reviews and the cost history, but no keys. If the backup folder is in a cloud folder, this data goes to the cloud service.
 - Zotivity changes Zotero only with write access and only on your instruction: notes for evaluation sheets, collections for the literature review.
 
 ## Troubleshooting

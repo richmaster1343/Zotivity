@@ -2,6 +2,113 @@
 
 All notable changes, newest first.
 
+## 1.3.6 – 2026-12-10
+
+### Added
+- **Back up all data as a ZIP file and import it** (Settings → Program & data → Backup). One file
+  "Zotivity-Sicherung-date-time.zip" holds the index, projects, corpora, chats, literature reviews, evaluation sheets,
+  database searches, the cost history, settings and your own citation styles, with checksums. Automatically daily or
+  weekly, or with "Back up now"; the two newest are kept (earlier backup folders count too). Before every backup
+  Zotivity checks the free space; if it is only enough without the older backup, that one goes first, otherwise the
+  backup stops with the space needed – an automatic backup is skipped and reported on the start page. "Import backup
+  …" (also for earlier backup folders) warns that all current data will be replaced, first saves a safety copy of
+  the current data (it can undo the import), checks the backup and restarts; the files are only swapped at start-up,
+  and if that fails the current data stays. On a new computer, configured folders are looked up under the new user
+  folder and a report lists what is still missing (API keys, model file, Zotero access, plugin). Backups from a newer
+  version are rejected. The card moved from Index to Program & data; Index keeps only its internal index backup.
+- **Items from Zotero without a corpus:** if "Index selected items" includes items that are in no knowledge corpus,
+  Zotivity asks where they belong – pick a corpus (the items are added to it), create a new one, or index without a
+  corpus. The message in Zotero names the corpora the items are in.
+- **Date and time of creation** for chats and literature reviews in the lists (tooltip: last change), the time of
+  each question in the chat, and "Literature review created on" in the search-method appendix; Word exports carry the
+  creation date in the document properties.
+- **Ask about selected items: notice when items have no full text in the index.** Above the input field Zotivity
+  lists the selected items it only knows by title and abstract, with the reason (not indexed yet, PDF without readable
+  text, no PDF in Zotero). "Index now" reads exactly these items (asking for a corpus first if they are in none) and
+  rereads PDFs that failed before; "Find full text" searches for items without a PDF. An answer that had only the
+  abstract for some items says so.
+
+### Changed
+- **Literature review: words are counted as in the document** – with citations written out ("(Müller et al. 2020,
+  p. 3)") and headings, without the bibliography – in the outline, the check, "Shorten" and the target length. Before,
+  the placeholders `[@KEY, p. 3]` were counted, and Word showed about 10–15 % more. The language model still gets its
+  limit in its own words, converted with the ratio measured in the sections already written.
+
+### Fixed
+- **Abstracts of items without a PDF were mostly not searchable.** Writing one item's abstract replaced the abstracts of
+  all other items in the same library, so usually only the last one remained. The next indexing run of a corpus
+  restores the abstracts of its items and embeds them once (this can take a while with many items).
+- **"Index selected items" in Zotero started a run over all corpora** (e.g. 187 texts for one selected item). It now
+  indexes exactly the selected items and rereads their PDFs that could not be read before. The Zotero plugin 1.3.6
+  sends the items in one request; the setup marks older plugins as outdated.
+
+## 1.3.5 – 2026-12-03
+
+### Added
+- **Costs (estimate) at a glance.** The status bar shows the estimated costs of the session ("Session ≈ 0.42 USD",
+  per model in the tooltip). Settings → Language models has a new card with this session, this week, this month and
+  the total since a start date, and per model the calls, input and output tokens (with the share used for thinking
+  where the provider reports it) and costs. "Start counting again today" restarts the total; nothing is deleted.
+  Costs use the price at the time of the call. Only numbers are stored, in `usage.sqlite3` in the data folder.
+- **Prices without typing them in.** Zotivity knows the prices of common models – including cache reads, higher
+  tiers for long inputs and dates from which a price applies – from a model-info file in the Zotivity repository. It
+  is fetched at most once a day at start-up (switch and "Fetch now" under Settings → Language models → Prices, limits
+  and recommendations). A weekly GitHub Action updates the file from the public LiteLLM price list; unusual changes
+  (a price more than three times higher or lower, many models gone, a much smaller file) wait for review instead.
+  Your own prices still take precedence and can now include a cache price. All costs are labelled as estimates.
+- **Model recommendations.** Each provider shows a recommended main and helper model with reasoning depth and a
+  short reason; "Use recommendation" sets both, and a new key or a provider switch starts with the recommendation.
+  Models that are being shut down are flagged with the date and offer their successor.
+
+### Changed
+- **"Max. output tokens" is "Automatic".** With all providers, thinking counts towards the output limit; with
+  Gemini 4 Hydrogen at reasoning depth "high", the former 16,000 tokens were sometimes used up entirely for thinking,
+  and literature-review sections stayed empty. Automatic uses the model's maximum (at most 64,000; 16,000 if unknown –
+  Zotivity also reads the limits from the model lists of Claude and Gemini), learns from recent calls how much the
+  model thinks when writing literature reviews, and lowers the value when a server rejects it. A saved 16,000 (the
+  former default) becomes Automatic; another number you entered stays as a hard cap.
+- A cut-off answer is only retried when there is more room: a section cut off at the limit is no longer requested a
+  second time with the same limit.
+
+### Fixed
+- Cost estimates for **Claude Sonnet 5.5** used an outdated cache-read price (0.20 instead of 0.10 USD per million
+  tokens).
+- Literature review: sections that are missing because thinking used up the output limit are explained in the check,
+  with what helps, and the message after writing says how many sections are missing. Ask: an answer that stays empty
+  for the same reason says so instead of "cut off".
+
+## 1.3.4 – 2026-12-02
+
+### Added
+- **Find full texts finds more.** Besides the work itself, Zotivity now looks for other versions of the same title
+  (preprints, copies in university repositories) and follows repository pages to their PDF (the `citation_pdf_url`
+  tag and DSpace 7 repositories). Missing DOIs are also looked up at DataCite. ZIP files are unpacked; files over
+  25 MB are no longer attached by themselves. Free sources are asked while Zotero is still searching, and Semantic
+  Scholar is skipped for the rest of a run once it refuses requests.
+- **Fetch full texts yourself** (Database search → Full texts, Index → No PDF): texts whose source asks for a bot
+  check or a login, or whose file is very large, are listed in a card of their own. Open opens the page in your normal
+  browser – Zotivity never solves or bypasses such checks. If you like, Zotivity then watches the downloads folder
+  (at most one hour), reads new PDFs and ZIPs briefly, compares title and DOI with the open texts and attaches a
+  matching file in Zotero; if it fits several, it asks. Files in the folder are never deleted or moved. Both only with
+  your permission: a dialog explains it the first time; Settings → Zotero and export → "Fetch full texts yourself"
+  switches it off and sets another folder. The card also points to the library and interlibrary loan.
+- **Plugin check before the full-text search:** if the Zotivity plugin is missing or older than 1.3.1, a note says
+  that Zotero cannot search itself and only open versions will be found.
+- **Literature review: the question as the first query.** The first search query is the research question itself,
+  marked "from the question". For a long input (over about 200 characters or with line breaks) the model writes a
+  short version of its core, which is used instead.
+
+### Fixed
+- **AI screening could attach a suggestion to the wrong record.** The model now answers with a short number per
+  batch plus the first words of the title; answers whose title does not fit are discarded, and records left without
+  an answer are asked once more. A notice names the rest after the run. Suggestions from earlier runs in which answers
+  were missing are shown as "uncertain matches" and can be assessed again.
+- **Literature review: misspelt citation keys** (one character missing or swapped, e.g. `K3MY5QN` for `K3MY53QN`) are
+  corrected to the only fitting text of the selection, in the outline and the text; page numbers after a semicolon
+  ("p. 181; 198") are no longer dropped. Existing reviews are corrected when opened; the check lists the corrections.
+- Database search: after switching to another Zotivity project, a search opened from the previous project's page
+  stayed open; it is now closed (changes not yet saved are saved first) and the new project's searches are listed.
+
 ## 1.3.3 – 2026-12-02
 
 ### Added

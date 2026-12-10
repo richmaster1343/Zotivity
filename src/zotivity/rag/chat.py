@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
+from zotivity import model_info
 from zotivity.engine import Engine
 from zotivity.catalog import PROVIDERS
 from zotivity.index.store import SearchFilter
@@ -28,6 +29,11 @@ CARDS_BUDGET = 30000  # Karten: rund 100 Texte à 300 Tokens
 PASSAGES_MIN = 1500  # Überblick: so viele Tokens Textstellen mindestens neben den Karten (sonst ein Drittel)
 STAGES_NOT_POSSIBLE = "Lesen in Etappen ist hier nicht möglich; die Antwort stützt sich auf Textstellen."
 NO_NOTES = "In keiner Etappe stand etwas zur Frage. Versuche es mit anderen Worten oder mit Textstellen."
+# Am Ausgabelimit und (fast) kein sichtbarer Text: Das Denken hat das Limit aufgebraucht (zählt bei allen Anbietern mit)
+THINKING_ONLY_CHARS = 200
+THINKING_USED_LIMIT = ("Das Sprachmodell hat das ganze Ausgabelimit zum Denken gebraucht und kaum Antwort geschrieben. "
+                       "Unter Einstellungen › Experten «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, oder "
+                       "die Denktiefe senken.")
 WHOLE_NOT_POSSIBLE = "Ganze Texte sind hier nicht möglich; die Antwort stützt sich auf Textstellen."
 
 
@@ -132,7 +138,7 @@ class ChatService:
         llm_cfg = settings.llm.model_copy()
         if options.provider and options.model:
             llm_cfg.provider, llm_cfg.model = options.provider, options.model
-        meter = UsageMeter()
+        meter = UsageMeter(task="Fragen")
         store = self.engine.store
         f = self.engine.make_filter(options.filters)
         plan = make_plan(self.engine, f, options.scope, options.retrieval, llm_cfg.provider, options.search_only)
@@ -162,6 +168,9 @@ class ChatService:
             focus = figref.Focus()
         figures_open = focus.open_figures(store) if settings.figures.enabled else []
         extra = {"figures_open": figures_open} if figures_open else {}
+        if plan.without_text:  # ausgewählte Einträge ohne gelesenen Text: von ihnen nur Titel und Abstract
+            extra["without_text"] = {"n": len(plan.without_text), "of": plan.selected}
+            yield {"type": "without_text", **extra["without_text"]}
         if plan.mode == "whole":
             done = yield from self._ask_whole(question, chat_id, history, plan, llm_cfg, meter, setup_problem, extra)
             if done:
@@ -277,7 +286,7 @@ class ChatService:
         if not sources:
             text = ("Zu dieser Frage habe ich in den indexierten Texten nichts gefunden. "
                     "Prüfe den gewählten Wissenskorpus und ob seine Texte indexiert sind.")
-            store.add_chat_message(chat_id, "assistant", text, sources=[], meta={"queries": queries})
+            store.add_chat_message(chat_id, "assistant", text, sources=[], meta={"queries": queries, **extra})
             yield {"type": "delta", "text": text}
             yield {"type": "done", "chat_id": chat_id, "usage": meter.usage.as_dict()}
             return
@@ -299,7 +308,8 @@ class ChatService:
         else:
             context = f"Textstellen aus der Bibliothek:\n\n{format_sources(sources)}"
         messages.append(ChatMessage("user", f"{context}\n\n---\n\nFrage: {question}"))
-        params = GenParams(max_tokens=llm_cfg.max_output_tokens, temperature=llm_cfg.temperature, effort=llm_cfg.effort)
+        params = GenParams(max_tokens=model_info.output_limit(llm_cfg, llm_cfg.provider, llm_cfg.model),
+                           temperature=llm_cfg.temperature, effort=llm_cfg.effort)
         parts: list[str] = []
         served = [llm_cfg.model]
         try:
@@ -328,7 +338,9 @@ class ChatService:
             elif ev.type == "done":
                 served[0] = ev.model or served[0]
                 cut = truncation(ev.stop_reason)  # Gemini meldet „MAX_TOKENS“ bzw. „RECITATION“
-                if cut == "length":
+                if cut == "length" and len("".join(parts).strip()) < THINKING_ONLY_CHARS:
+                    yield {"type": "warning", "text": THINKING_USED_LIMIT}
+                elif cut == "length":
                     yield {"type": "warning", "text": "Antwort wurde wegen der Längenbegrenzung abgeschnitten."}
                 elif cut == "recitation":
                     yield {"type": "warning", "text": "Die Antwort brach ab, weil sie eine längere Passage wörtlich "
@@ -364,7 +376,8 @@ class ChatService:
         yield {"type": "status", "text": f"Schreibe Antwort mit {llm_cfg.model} …"}
         messages = _history_messages(history)
         messages.append(ChatMessage("user", question))
-        params = GenParams(max_tokens=llm_cfg.max_output_tokens, temperature=llm_cfg.temperature, effort=llm_cfg.effort)
+        params = GenParams(max_tokens=model_info.output_limit(llm_cfg, llm_cfg.provider, llm_cfg.model),
+                           temperature=llm_cfg.temperature, effort=llm_cfg.effort)
         parts: list[str] = []
         served = [llm_cfg.model]
         try:
@@ -387,7 +400,7 @@ class ChatService:
             meta={**meta, "raw": raw, "model": served[0], "usage": meter.usage.as_dict(), "basis": basis})
         yield {"type": "done", "chat_id": chat_id, "message_id": msg_id, "model": served[0],
                "usage": meter.usage.as_dict(), "basis": basis, "stages": meta.get("stages"),
-               **({"figures_open": meta["figures_open"]} if meta.get("figures_open") else {})}
+               **{k: meta[k] for k in ("figures_open", "without_text") if meta.get(k)}}
 
     def _ask_stages(self, question: str, chat_id: int, history: list[dict], plan: Plan, llm_cfg, meter: UsageMeter,
                     setup_problem: str | None, extra: dict | None = None):
@@ -453,10 +466,10 @@ class ChatService:
         notes_text = stages.format_notes(texts, parts, notes)
         if not notes_text:
             msg_id = store.add_chat_message(chat_id, "assistant", NO_NOTES, sources=[],
-                                            meta={"mode": "stages", "basis": basis, "stages": stage_meta})
+                                            meta={"mode": "stages", "basis": basis, "stages": stage_meta, **(extra or {})})
             yield {"type": "delta", "text": NO_NOTES}
             yield {"type": "done", "chat_id": chat_id, "message_id": msg_id, "usage": meter.usage.as_dict(),
-                   "basis": basis, "stages": stage_meta}
+                   "basis": basis, "stages": stage_meta, **(extra or {})}
             return True
         system = prompts.STAGES_ANSWER_SYSTEM.format(
             texts="; ".join(f"[{w.n}] {w.citation}: {w.title}" for w in texts), language=language, notes=notes_text)

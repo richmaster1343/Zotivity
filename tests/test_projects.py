@@ -242,6 +242,10 @@ def test_strategy_title_stats_and_method(indexed, monkeypatch):  # noqa: F811
     assert stats["information systems"] == {"query": "information systems", "docs": 1, "unique": 1}
     appendix = svc.method_appendix(indexed.store.get_review(rid))
     assert "Methode der Literatursuche" in appendix and "| information systems |" in appendix
+    import time as _time  # Erstellung mit Datum und Uhrzeit (Punkt 15)
+
+    created = _time.strftime("%d.%m.%Y, %H:%M", _time.localtime(indexed.store.get_review(rid)["created_at"]))
+    assert f"- Forschungsstand erstellt am: {created}" in appendix
     # Eigener Titel bleibt beim erneuten Vorschlag erhalten
     svc.set_title(rid, "Mein Titel")
     svc.generate_strategy(Job("review", "t"), rid)
@@ -253,9 +257,9 @@ def test_extraction_estimate_with_prices(indexed, monkeypatch):  # noqa: F811
     rid = svc.create("T", "Frage")
     indexed.store.put_review_docs(rid, [{"lib": "users/0", "item_key": "ITEMA001", "included": True}])
     est = svc.estimate_extraction(rid)
-    assert est["output_tokens"] == [800, 1500] and est["cost"] is None
+    assert est["output_tokens"] == [800, 1500] and est["cost"] and est["price_source"] == "modell-infos"
     model = est["model"]
     indexed.settings_store.update({"llm": {"prices": {model: [3.0, 15.0]}, "effort": "high"},
                                    "review": {"sheet_model": "main"}})
     est = svc.estimate_extraction(rid)
-    assert est["thinking_tokens"] == [1600, 7500] and est["cost"][0] < est["cost"][1]
+    assert est["thinking_tokens"] == [1600, 7500] and est["cost"][0] < est["cost"][1] and est["price_source"] == "eigene"

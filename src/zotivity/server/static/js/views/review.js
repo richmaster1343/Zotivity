@@ -8,7 +8,7 @@ import * as api from '../core/api.js';
 import { t, OUTPUT_LANGUAGES, languageName } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, card, foldCard, notice, spinner, progress, field, textInput, textArea, select, segmented, numberInput, checkbox, badge, emptyState, multiSelect, paneProps, splitter } from '../ui/components.js';
-import { fmtInt, fmtAgo, fmtDate, fmtDuration, fmtNum, plural, nTexts, nIndexed } from '../core/util.js';
+import { fmtInt, fmtDateTime, createdTip, fmtDuration, fmtNum, plural, nTexts, nIndexed } from '../core/util.js';
 import { markdown } from '../core/markdown.js';
 import { navigate, viewHeader, openCitePopover, unsyncedNotice } from './shell.js';
 import { exportMenu, copyTarget } from './exports.js';
@@ -177,7 +177,7 @@ function reviewList() {
     btn(t('Neuer Forschungsstand'), { kind: 'primary', icon: 'plus', onClick: () => openReview('new') }),
     h('div', { class: 'side-items' }, s.list.length ? s.list.map(r => h('div', {
       key: r.id, class: ['side-item', r.id === s.openId && 'active'], role: 'button', tabindex: 0, onclick: () => openReview(r.id),
-    }, h('div', { class: 'side-item-text', title: `${r.title}\n\n${r.question}` }, h('div', { class: 'side-item-title wrap2' }, r.title), h('div', { class: 'side-item-sub' }, fmtAgo(r.updated_at))),
+    }, h('div', { class: 'side-item-text', title: `${r.title}\n${createdTip(r.created_at, r.updated_at)}\n\n${r.question}` }, h('div', { class: 'side-item-title wrap2' }, r.title), h('div', { class: 'side-item-sub' }, fmtDateTime(r.created_at))),
     iconBtn('trash', t('Löschen'), async e => {
       e.stopPropagation();
       if (!await confirmDialog(t('Forschungsstand löschen?'), t('„{title}“ wird gelöscht. Auswertungsblätter und Notizen in Zotero bleiben erhalten.', { title: r.title }), { ok: t('Löschen'), danger: true })) return;
@@ -210,7 +210,7 @@ function newReviewForm() {
       h('ol', { class: 'review-steps-mini' }, STEPS().map(x => h('li', { key: x.n }, h('b', null, x.title), ' – ', x.sub)))),
     h('div', { class: 'card stack' },
       field(t('Forschungsfrage'), textArea({ value: f.question, rows: 3, placeholder: t('z. B. Wie nutzen Jugendliche generative KI für schulische Aufgaben, und welche Folgen für das Lernen werden berichtet?'),
-        onInput: v => { f.question = v; } }), { hint: t('Je genauer die Frage, desto besser die Suchstrategie.') }),
+        onInput: v => { f.question = v; } }), { hint: t('Je genauer die Frage, desto besser die Suchstrategie. Die Frage ist auch die erste Suchanfrage – Hinweise zu Gliederung, Schwerpunkten oder Länge sind möglich; dann sucht Zotivity mit einer Kurzfassung.') }),
       field(t('Wissenskorpora'), options.length ? multiSelect({ values: f.corpora, options, placeholder: t('Korpora wählen …'), label: t('Wissenskorpora'),
         onChange: v => { f.corpora = v; update(); } }) : notice('warning', t('Diesem Projekt ist noch kein Wissenskorpus zugeordnet.'),
         h('div', { class: 'notice-actions' }, btn(t('Zu den Korpora'), { size: 'sm', onClick: () => navigate('corpora') })),
@@ -219,7 +219,7 @@ function newReviewForm() {
       h('div', { class: 'grid-2' },
         field(t('Titel (optional)'), textInput({ value: f.title, placeholder: t('sonst schlägt Zotivity einen kurzen Titel vor'), onInput: v => { f.title = v; } })),
         field(t('Sprache des Textes'), select({ value: f.language, options: OUTPUT_LANGUAGES.map(c => ({ value: c, label: languageName(c) })), onChange: v => { f.language = v; update(); } })),
-        field(t('Ziel-Länge (Wörter)'), numberInput({ value: f.words, min: 300, max: 40000, step: 500, int: true, onChange: v => { f.words = v; update(); } }), { help: t('Länge des Textes mit Überschriften und Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') })),
+        field(t('Ziel-Länge (Wörter)'), numberInput({ value: f.words, min: 300, max: 40000, step: 500, int: true, onChange: v => { f.words = v; update(); } }), { help: t('Länge wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') })),
       h('div', { class: 'row end' },
         btn(t('Anlegen und Suchstrategie vorschlagen'), { kind: 'ai', icon: 'ai', disabled: !!runningJob('review') || !options.length,
           why: options.length ? t('Es läuft bereits ein Auftrag.') : t('Zuerst einen Korpus anlegen.'), onClick: create }))));
@@ -266,6 +266,8 @@ function step1(r, job) {
   const dirty = () => { s.queriesDirty = true; };
   const ids = corpusIds(r);
   const nQueries = q.filter(x => x.trim()).length;
+  // Die erste Anfrage stammt aus der Frage (bei einer langen Eingabe deren Kurzfassung)
+  const fromQuestion = (r.state.core_query || r.question || '').trim();
   const search = async () => {
     if (searched && !await confirmDialog(t('Suche wiederholen?'), t('Die Kandidatenliste wird neu erstellt; deine bisherigen Häkchen gehen verloren.'), { ok: t('Neu suchen') })) return;
     if (s.queriesDirty) await saveQueries(r);
@@ -291,6 +293,7 @@ function step1(r, job) {
       return h('div', { key: i, class: 'query-row' },
         h('span', { class: 'query-num' }, i + 1),
         textInput({ value: text, label: t('Suchanfrage {n}', { n: i + 1 }), disabled: confirmed, onInput: v => { q[i] = v; dirty(); }, onChange: () => update() }),
+        fromQuestion && text.trim() === fromQuestion ? h('span', { class: 'chip', title: t('Die Forschungsfrage selbst (bei einer langen Eingabe ihre Kurzfassung) – lässt sich wie jede Anfrage ändern oder entfernen.') }, t('aus der Frage')) : null,
         x ? h('span', { class: ['query-stat', x.docs === 0 && 'zero'], title: t('{d} der vorgeschlagenen Texte gefunden, {u} davon nur durch diese Anfrage', { d: x.docs, u: x.unique }) },
           nTexts(x.docs), x.unique ? h('b', null, ` · ${t('{n} nur hier', { n: x.unique })}`) : null)
           : searched ? h('span', { class: 'query-stat new', title: t('Noch nicht gesucht') }, t('neu')) : null,
@@ -383,8 +386,10 @@ function step3(r, job) {
       e && e.missing_sheets ? stat(t('Input-Token (gezählt)'), tokenRange([e.input_tokens, e.input_tokens])) : null,
       e && e.missing_sheets ? stat(t('Output-Token (geschätzt)'), tokenRange(e.output_tokens)) : null,
       e && e.missing_sheets && e.thinking_tokens[1] ? stat(t('Denk-Token (geschätzt)'), tokenRange(e.thinking_tokens)) : null,
-      e && e.cost ? stat(t('Kosten (geschätzt)'), `${money(e.cost[0])}–${money(e.cost[1])} ${e.currency}`) : null),
-    e && e.missing_sheets && !e.cost ? h('p', { class: 'muted small' }, t('Für eine Kostenschätzung den Preis von {m} unter Einstellungen › Sprachmodelle eintragen (pro 1 Mio. Tokens).', { m: e.model })) : null,
+      e && e.cost ? stat(t('Kosten (Schätzung)'), `${money(e.cost[0])}–${money(e.cost[1])} ${e.currency}`,
+        e.price_source === 'eigene' ? t('Mit dem eigenen Preis unter Einstellungen › Sprachmodelle – massgebend ist die Abrechnung beim Anbieter.')
+          : t('Mit dem Preis aus den Modell-Infos – massgebend ist die Abrechnung beim Anbieter.')) : null),
+    e && e.missing_sheets && !e.cost ? h('p', { class: 'muted small' }, t('Für {m} ist kein Preis bekannt. Für eine Kostenschätzung den Preis unter Einstellungen › Sprachmodelle eintragen (pro 1 Mio. Tokens).', { m: e.model })) : null,
     e && e.missing_sheets ? h('p', { class: 'muted small' }, t('Output-Token: erfahrungsgemäss 800–1500 pro Blatt. Denk-Token hängen von der Denktiefe ab ({e}) und werden vom Anbieter wie Output-Token berechnet.', { e: e.effort || t('Modellstandard') })) : null,
     cfg && h('p', { class: 'muted small' }, t('Modell für die Blätter: {m} ({role}).', { m: e ? e.model : '', role: cfg.sheet_model === 'main' ? t('Hauptmodell') : t('Hilfsmodell') }), ' ',
       cfg.write_notes_to_zotero ? t('Jedes Blatt wird zusätzlich als Notiz (Schlagwort „{tag}“) am Zotero-Eintrag gespeichert – dafür braucht es den Schreibzugriff.', { tag: cfg.note_tag }) : t('Blätter werden nur in Zotivity gespeichert.')),
@@ -459,7 +464,7 @@ function sheetView(r, d, job) {
         q.seite ? h('span', { class: 'sheet-page' }, q.url ? h('a', { href: q.url, title: t('PDF in Zotero öffnen') }, page(q.seite)) : page(q.seite)) : null))) : null,
     keywords.length ? h('div', { class: 'chips' }, keywords.map((w, i) => h('span', { key: i, class: 'chip sheet-chip' }, h('span', null, w)))) : null,
     h('div', { class: 'sheet-foot' },
-      h('span', { class: 'muted small' }, [v.model && t('Erstellt mit {m}', { m: v.model }), fmtDate(v.created_at), v.basis && t('Grundlage: {b}', { b: sheetBasis(v.basis) })].filter(Boolean).join(' · ')),
+      h('span', { class: 'muted small' }, [v.model && t('Erstellt mit {m}', { m: v.model }), fmtDateTime(v.created_at), v.basis && t('Grundlage: {b}', { b: sheetBasis(v.basis) })].filter(Boolean).join(' · ')),
       h('div', { class: 'sheet-actions' },
         btn(t('In Zotero zeigen'), { size: 'sm', kind: 'ghost', icon: 'zotero', onClick: () => api.openExternal(d.zotero_select) }),
         v.note_select ? btn(t('Notiz in Zotero zeigen'), { size: 'sm', kind: 'ghost', icon: 'file', onClick: () => api.openExternal(v.note_select) }) : null,
@@ -507,7 +512,9 @@ function outlineEditor(r) {
   const total = o.sections.reduce((a, x) => a + (Number(x.words) || 0), 0);
   // Geschriebene Wörter je Abschnitt – der Text bleibt bei seinem Abschnitt, auch wenn die Gliederung umgestellt wird
   const texts = r.state.sections || [];
-  const written = o.sections.map(sec => (sec._from != null && wordsOf(texts[sec._from])) || null);
+  // Wie im Dokument gezählt (Belege ausgeschrieben, vom Dienst); fehlt die Zahl, die Wörter des gespeicherten Textes
+  const shown = r.section_words || [];
+  const written = o.sections.map(sec => (sec._from != null && wordsOf(texts[sec._from]) && (shown[sec._from] ?? wordsOf(texts[sec._from]))) || null);
   return h('div', { class: 'stack' },
     field(t('Titel'), textInput({ value: o.title || '', onInput: v => { o.title = v; s.outlineDirty = true; }, onChange: () => update() })),
     h('div', { class: 'outline' }, o.sections.map((sec, i) => h('div', { key: i, class: 'outline-sec' },
@@ -588,7 +595,12 @@ function checkWarnings(r, c, job) {
   const incomplete = c.incomplete_sections || [];
   const long = c.long_sections || [];
   const removed = c.removed_docs || [];
+  const repaired = c.repaired_keys || [];
   const missing = missingSections(r);
+  // Warum Abschnitte fehlen (aus der Prüfung): „thinking“ = das Denken hat das Output-Limit aufgebraucht
+  const why = Object.fromEntries((c.missing_sections || []).map(x => [x.index, x.reasons || []]));
+  const thinking = missing.filter(x => (why[x.index] || []).includes('thinking'));
+  const fixedLimit = state.settings && state.settings.llm ? state.settings.llm.max_output_tokens : 0;
   const parts = [
     missing.length && plural(missing.length, t('Abschnitt noch nicht geschrieben'), t('Abschnitte noch nicht geschrieben')),
     incomplete.length && plural(incomplete.length, t('unvollständiger Abschnitt'), t('unvollständige Abschnitte')),
@@ -597,10 +609,19 @@ function checkWarnings(r, c, job) {
     c.unknown_keys.length && plural(c.unknown_keys.length, t('unbekannter Beleg'), t('unbekannte Belege')),
     removed.length && plural(removed.length, t('Beleg auf gelöschten Text'), t('Belege auf gelöschte Texte')),
     c.uncited_docs.length && plural(c.uncited_docs.length, t('ausgewählter Text nicht zitiert'), t('ausgewählte Texte nicht zitiert')),
+    (repaired.length || c.repaired_pages) && t('Belege korrigiert'),
   ].filter(Boolean);
   if (!parts.length) return null;
   const body = () => h('div', { class: 'stack' },
-    missing.length ? notice('warning', t('Diese Abschnitte der Gliederung sind noch nicht geschrieben: {list}. Der Text ist deshalb unvollständig.', { list: missing.map(x => `„${x.heading}“`).join(', ') }),
+    repaired.length ? notice('info', t('Verschriebene Schlüssel korrigiert: {list}. Die Belege zeigen jetzt auf den richtigen Text.',
+      { list: repaired.map(x => `${x.from} → ${docs[x.to] ? docs[x.to].citation : x.to} (${x.count}×)`).join('; ') })) : null,
+    c.repaired_pages ? notice('info', t('Zweite Seiten, die mit Strichpunkt am Beleg standen, gehören jetzt zur Seitenangabe ({n}×).', { n: fmtInt(c.repaired_pages) })) : null,
+    missing.length ? notice('warning', h('span', null, t('Diese Abschnitte der Gliederung sind noch nicht geschrieben: {list}. Der Text ist deshalb unvollständig.', { list: missing.map(x => `„${x.heading}“`).join(', ') }),
+      thinking.length ? h('div', { class: 'small' }, fixedLimit
+        ? t('Bei {list} hat das Denken des Modells das ganze Output-Limit ({n} Tokens) aufgebraucht, bevor Text kam. Unter Einstellungen → Experten „Max. Output-Token“ auf „Automatisch“ stellen oder die Denktiefe senken, dann die fehlenden Abschnitte schreiben.',
+          { list: thinking.map(x => `„${x.heading}“`).join(', '), n: fmtInt(fixedLimit) })
+        : t('Bei {list} hat das Denken des Modells das ganze Output-Limit aufgebraucht, bevor Text kam. Mit einer tieferen Denktiefe oder einem anderen Hauptmodell neu schreiben.',
+          { list: thinking.map(x => `„${x.heading}“`).join(', ') })) : null),
       h('div', { class: 'notice-actions' }, btn(t('Fehlende Abschnitte schreiben ({n})', { n: missing.length }), { size: 'sm', kind: 'ai', icon: 'edit', disabled: !!job, why: t('Es läuft bereits ein Auftrag.'),
         onClick: () => startJob(`/api/reviews/${r.id}/write`, t('Forschungsstand geschrieben')) }))) : null,
     incompleteCard(r, job),
@@ -632,7 +653,7 @@ function step5(r, job) {
   const body = h('div', { class: 'stack' },
     c ? h('div', { class: 'stats-row' },
       stat(c.planned_words ? t('Wörter (geplant: {n})', { n: fmtInt(c.planned_words) }) : t('Wörter'), fmtInt(c.words),
-        t('Text mit Überschriften und Belegen – ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“')),
+        t('Gezählt wie im angezeigten Text und in Word: mit Überschriften und ausgeschriebenen Belegen (Autor Jahr, Seite), ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“')),
       stat(t('zitierte Texte'), t('{a} von {b}', { a: c.cited_docs, b: c.cited_docs + c.uncited_docs.length })),
       stat(t('Zitate geprüft'), fmtInt(c.verified_quotes)),
       stat(t('Zitate unklar'), fmtInt(c.unverified_quotes.length)), stat(t('unbekannte Belege'), fmtInt(c.unknown_keys.length)))
@@ -692,7 +713,8 @@ function reviewDetail() {
       titleEditor(r),
       h('p', { class: 'review-question' }, r.question),
       h('div', { class: 'row wrap small muted' }, icon('corpus', 14), names.length ? names.join(', ') : t('keine Korpora gewählt'), h('span', null, '·'),
-        r.state.language ? languageName(r.state.language) : '', h('span', null, '·'), t('ca. {n} Wörter', { n: fmtInt(r.state.target_words) }))),
+        r.state.language ? languageName(r.state.language) : '', h('span', null, '·'), t('ca. {n} Wörter', { n: fmtInt(r.state.target_words) }),
+        r.created_at ? h('span', null, '·') : null, r.created_at ? h('span', { title: createdTip(r.created_at, r.updated_at) }, t('Erstellt {a}', { a: fmtDateTime(r.created_at) })) : null)),
     job && jobBox(job),
     h('div', { class: 'review-step', key: active }, body));
 }
