@@ -84,7 +84,9 @@ Bei jedem Anbieter zeigt Zotivity ein **empfohlenes** Haupt- und Hilfsmodell mit
 
 **Preise:** Zotivity kennt die Preise der gängigen Modelle (USD je 1 Mio. Token, auch für gelesenen Cache) aus den **Modell-Infos** – einer Datei im Zotivity-Repository auf GitHub, die wöchentlich aus der öffentlichen Preisliste von LiteLLM nachgeführt wird. Beim Start holt Zotivity sie höchstens einmal am Tag; abschalten oder von Hand abrufen unter Einstellungen → Sprachmodelle → **Preise, Grenzen und Empfehlungen**. Eigene Preise beim Modell gehen vor, etwa für einen Hochschulserver oder in CHF.
 
-**Kosten (Schätzung):** Die Kachel unter Einstellungen → Sprachmodelle zeigt die geschätzten Kosten für diese Sitzung, diese Woche, diesen Monat und gesamt, dazu je Modell Aufrufe und Token (beim Output, soweit der Anbieter es meldet, den Anteil fürs Denken). Die Statusleiste zeigt die Kosten der Sitzung; ein Klick führt zur Kachel. **Ab heute neu zählen** lässt „Gesamt“ neu beginnen, gelöscht wird nichts. Gerechnet wird mit dem Preis zum Zeitpunkt des Aufrufs; war damals keiner bekannt, mit dem heutigen (markiert mit *). Alle Kosten sind Schätzungen – massgebend ist die Abrechnung beim Anbieter. Gespeichert werden nur Zahlen, keine Texte.
+**Zwischenspeicher (Cache):** Kommt derselbe lange Anfang einer Anfrage gleich wieder, lesen die Anbieter ihn günstiger aus dem Zwischenspeicher. Claude verrechnet dafür das erste Schreiben teurer (das 1,25-Fache der Eingabe); Zotivity rechnet das mit und lässt Claude nur dort zwischenspeichern, wo es sich lohnt: beim Schreiben des Forschungsstands (alle Auswertungsblätter für jeden Abschnitt) und beim Fragen mit ganzen Texten.
+
+**Kosten (Schätzung):** Die Kachel unter Einstellungen → Sprachmodelle zeigt die geschätzten Kosten für diese Sitzung, diese Woche, diesen Monat und gesamt, dazu je Modell Aufrufe und Token (beim Output, soweit der Anbieter es meldet, den Anteil fürs Denken; beim Input zeigt der Tooltip, wie viel aus dem Zwischenspeicher gelesen und hineingeschrieben wurde). Die Statusleiste zeigt die Kosten der Sitzung; ein Klick führt zur Kachel. **Ab heute neu zählen** lässt „Gesamt“ neu beginnen, gelöscht wird nichts. Gerechnet wird mit dem Preis zum Zeitpunkt des Aufrufs; war damals keiner bekannt, mit dem heutigen (markiert mit *). Alle Kosten sind Schätzungen – massgebend ist die Abrechnung beim Anbieter. Gespeichert werden nur Zahlen, keine Texte.
 
 **Max. Output-Token** (Einstellungen → Experten → Sprachmodell) steht auf **Automatisch**. Das Denken des Modells zählt bei allen Anbietern zum Output-Limit: Ist es zu klein, denkt das Modell das Limit auf, und Abschnitte bleiben leer. „Automatisch“ nimmt das Maximum des Modells (höchstens 64 000 Token, unbekannt 16 000), lernt aus den letzten Aufrufen, wie viel es beim Forschungsstand denkt, und verkleinert, wenn ein Server weniger erlaubt. Ein hohes Limit kostet nichts extra – abgerechnet wird nur, was das Modell tatsächlich denkt und schreibt. Eine feste Zahl gilt als harte Obergrenze. Fehlt ein Abschnitt, weil das Denken das Limit aufgebraucht hat, sagt die Prüfung das und nennt, was hilft.
 
@@ -520,7 +522,7 @@ Ein Blatt gilt für alle Forschungsstände. Es merkt sich, aus welcher Fassung d
 
 Aus allen Blättern entsteht eine **thematische Gliederung** (nicht Text für Text). Überschriften, Fokus, Wortzahl und zugeordnete Texte lassen sich anpassen, Abschnitte hinzufügen, verschieben und entfernen. Danach werden die Abschnitte nacheinander geschrieben; jede Aussage wird mit dem Text belegt, aus dem sie stammt. Ist der Text geschrieben, wechselt Zotivity zu **Prüfen** und zeigt ihn dort.
 
-**Länge:** Die Ziel-Länge meint den Text wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen („(Müller et al. 2020, S. 3)“) – Literaturverzeichnis und der Anhang „Methode der Literatursuche“ kommen dazu (die Wortzählung von Word zählt sie mit). So zählt Zotivity auch in der Gliederung, in der Prüfung und beim Kürzen; die Zahl stimmt mit Word überein, solange der Zitierstil Autor und Jahr nennt (mit einem Nummernstil wird der Text in Word etwas kürzer). Das Sprachmodell schreibt Belege als kurze Platzhalter; Zotivity rechnet seine Vorgabe deshalb um. Die Gliederung verteilt die Ziel-Länge auf die Abschnitte; jeder Abschnitt erhält seine Wortzahl als verbindliche Obergrenze. Sprachmodelle schreiben trotzdem oft länger. Wird ein Abschnitt zu lang, bekommen die folgenden entsprechend weniger Platz (höchstens bis auf 60 % ihrer geplanten Länge). In der Gliederung steht neben jeder Wortzahl, wie viele Wörter tatsächlich geschrieben wurden.
+**Länge:** Die Ziel-Länge meint den Text wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen („(Müller et al. 2020, S. 3)“) – Vermerk, Inhaltsverzeichnis, Literaturverzeichnis und der Anhang „Methode der Literatursuche“ kommen dazu (die Wortzählung von Word zählt sie mit). So zählt Zotivity auch in der Gliederung, in der Prüfung und beim Kürzen; die Zahl stimmt mit Word überein, solange der Zitierstil Autor und Jahr nennt (mit einem Nummernstil wird der Text in Word etwas kürzer). Das Sprachmodell schreibt Belege als kurze Platzhalter; Zotivity rechnet seine Vorgabe deshalb um. Die Gliederung verteilt die Ziel-Länge auf die Abschnitte; jeder Abschnitt erhält seine Wortzahl als verbindliche Obergrenze. Sprachmodelle schreiben trotzdem oft länger. Wird ein Abschnitt zu lang, bekommen die folgenden entsprechend weniger Platz (höchstens bis auf 60 % ihrer geplanten Länge). In der Gliederung steht neben jeder Wortzahl, wie viele Wörter tatsächlich geschrieben wurden.
 
 Bricht der Anbieter einen Abschnitt vorzeitig ab – beim Längenlimit (bei Gemini zählen die Denk-Token mit) oder weil die Ausgabe eine längere Passage wörtlich wiedergab (eine Sperre von Gemini) –, schreibt Zotivity ihn sofort ein zweites Mal: mit mehr Platz bzw. mit der Vorgabe, kürzer wörtlich zu zitieren. Einen einzelnen Abschnitt neu schreiben lassen Sie über das Stift-Symbol in der Gliederung; die übrigen Abschnitte bleiben dabei unverändert.
 
@@ -541,6 +543,17 @@ Ein Klick auf einen Beleg im Text öffnet eine kleine Auswahl: **In Zotero anzei
 Antworten, Textstellen und Forschungsstände lassen sich kopieren und exportieren. Belege und Literaturverzeichnis stammen aus Zotero, damit sie dort weiter bearbeitbar bleiben.
 
 ### Word (.docx)
+
+Antworten und Forschungsstände haben in Word:
+
+- **nummerierte Überschriften** (1, 1.1, 1.1.1) mit den Formatvorlagen *Überschrift 1–3*. Word nummeriert selbst, also auch Überschriften, die Sie später einfügen.
+- ein **Inhaltsverzeichnis** mit Seitenzahlen (Word-Verzeichnis, ab zwei Überschriften).
+- die **Seitenzahl** rechts unten auf jeder Seite.
+- unter dem Titel gelb unterlegt den Vermerk **„Erstellt mit Zotivity (Modell), Status: nur maschinell, ungeprüft.“** Er nennt das Hauptmodell, das den Text geschrieben hat, bei mehreren alle. Bei Forschungsständen, die vor Version 1.3.7 geschrieben wurden, ist das Modell nicht gespeichert; dort steht das aktuell eingestellte Hauptmodell. Löschen oder ändern Sie den Vermerk, wenn Sie den Text geprüft haben.
+
+Exportierte Textstellen und Literaturlisten schreibt kein Sprachmodell; sie haben nur die Seitenzahlen.
+
+Beim ersten Öffnen fragt Word, ob es die **Felder aktualisieren** soll. Mit **Ja** stimmen die Seitenzahlen im Inhaltsverzeichnis genau; mit **Nein** bleiben geschätzte Zahlen stehen, die um eine Seite abweichen können. Nach dem Speichern in Word fragt es nicht mehr. Wenn sich der Text ändert: ins Inhaltsverzeichnis klicken und **F9** drücken.
 
 Jeder Beleg ist ein **Zotero-Feld**, das Literaturverzeichnis ebenfalls – genau so, als hätten Sie die Belege mit dem Zotero-Plugin für Word eingefügt. Nach dem Öffnen in Word:
 
@@ -650,6 +663,27 @@ Unter **Programm & Daten → Sicherung** packt Zotivity alles, was sich nicht au
 - API-Schlüssel liegen verschlüsselt im Anmeldeinformationsspeicher des Betriebssystems.
 - Eine **Sicherung** (ZIP) enthält Volltextabschnitte, Chats, Forschungsstände und den Kostenverlauf, aber keine Schlüssel. Liegt der Sicherungsordner in einem Cloud-Ordner, gehen diese Daten an den Cloud-Dienst.
 - Zotivity verändert Zotero nur mit Schreibzugriff und nur auf Ihren Auftrag: Notizen für Auswertungsblätter, Sammlungen für den Forschungsstand.
+
+### Verlagslizenzen und Training
+
+Viele Texte in Zotero stammen aus lizenzierten Zeitschriften und E-Books. Ob solche Texte an einen KI-Dienst gehen dürfen, regeln die Lizenzverträge der Bibliotheken mit den Verlagen. Meist gilt:
+
+- Erlaubt sind KI-Dienste, die mit den Texten nicht trainieren und sie nicht weitergeben. Einzelne Verlage verlangen, dass der Anbieter das vertraglich zusichert, oder begrenzen die Menge (z. B. IEEE: mehr als 100 Dokumente nur mit Bewilligung).
+- Lokal (Ollama, eingebautes Embedding-Modell) oder auf einem Server der eigenen Hochschule ist meist mehr erlaubt.
+- Was Sie veröffentlichen, darf lizenzierte Inhalte nur als Zitat enthalten. Open Access unter CC BY ist frei.
+
+Die Regeln unterscheiden sich je Hochschule und Verlag – massgebend ist die Übersicht Ihrer Bibliothek (an der FHNW: Bibliothek FHNW → E-Medien → Hinweise → „Verwendung von lizenzierten Inhalten in generativen KI-Tools“). Zotivity schickt Texte nur an den Anbieter, den Sie einstellen, und gibt keine Rechtsauskunft.
+
+Ob ein Anbieter mit den Daten aus der API trainieren darf, laut seinen Bedingungen (Stand Dezember 2026):
+
+- **Anthropic (Claude):** nein.
+- **OpenAI:** nein, ausser Sie willigen ausdrücklich ein.
+- **Google Gemini:** In der Gratisstufe (Cloud-Projekt ohne Abrechnung) darf Google Eingaben und Antworten zur Verbesserung seiner Produkte nutzen und von Menschen lesen lassen. Für Nutzende in der Schweiz, im EWR und in Grossbritannien gelten laut Google immer die Bedingungen der bezahlten Dienste, also kein Training.
+- **Mistral:** ja, bis Sie es abschalten: admin.mistral.ai → Privacy → „Anonymous improvement data“. Für Vorschau- und Labs-Modelle gilt das Abschalten nicht.
+- **DeepSeek:** ja, laut Datenschutzerklärung (Widerspruch per E-Mail an privacy@deepseek.com); die Daten werden in China verarbeitet.
+- **OpenAI-kompatible Server:** Es gelten die Bedingungen des Betreibers.
+
+Zotivity zeigt diese Angaben unter Einstellungen → Sprachmodelle beim Anbieter (bei Mistral und DeepSeek als Warnung) und unter Einstellungen → Embedding bei Embedding-Modellen in der Cloud – mit ihnen geht jeder indexierte Text an den Anbieter. Ob ein Schlüssel zu einem Gratis- oder einem bezahlten Konto gehört, sieht Zotivity nicht – im Zweifel die Einstellungen beim Anbieter prüfen.
 
 ## Probleme lösen
 

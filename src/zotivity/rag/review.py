@@ -1607,8 +1607,9 @@ class ReviewService:
         # eingetragene Zahl oder «Automatisch» = Grenze des Modells, höchstens 64 000).
         limit = model_info.output_limit(llm_cfg, model.provider, model.model)
         thinking = usage_log.learned_thinking(model.provider, model.model, effort, "Forschungsstand") or 0
+        # Die Blätter im System-Prompt sind für alle Abschnitte gleich: zwischenspeichern, der nächste liest sie günstig
         params = GenParams(max_tokens=max(min(4000, limit), min(limit, words * 4 + 4000 + thinking)),
-                           temperature=llm_cfg.temperature, effort=effort)
+                           temperature=llm_cfg.temperature, effort=effort, cache="system")
         c = model.complete(system, [ChatMessage("user", prompt)], params)
         text, stopped = c.text.strip(), truncation(c.stop_reason)
         if stopped == "length" and params.max_tokens >= limit:
@@ -1627,7 +1628,8 @@ class ReviewService:
         text, fixes, merged = repair_citations(text, self._included_keys(review["id"]))
         if fixes or merged:
             log.info("Belege in „%s“ repariert: %s, %d Seitenangaben", sec.get("heading", ""), fixes, merged)
-        out = {"heading": sec.get("heading", ""), "text": text}
+        # Welches Modell geschrieben hat, nennt der Vermerk im Word-Export (die Einstellung kann sich später ändern)
+        out = {"heading": sec.get("heading", ""), "text": text, "models": [c.model or model.model]}
         if stopped:
             out["stopped"] = stopped
             if stopped == "length" and len(text) < THINKING_ONLY_CHARS:
@@ -1756,7 +1758,8 @@ class ReviewService:
             if stopped or not text or count_words(text) >= count_words(old):
                 kept.append(sec.get("heading", ""))
             else:
-                sections[i] = {"heading": sec.get("heading", ""), "text": text}
+                sections[i] = {"heading": sec.get("heading", ""), "text": text,
+                               "models": list(dict.fromkeys([*(sec.get("models") or []), c.model or model.model]))}
                 state["sections"] = sections
                 self.store.update_review_state(review_id, state)
             job.step()

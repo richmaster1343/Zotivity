@@ -84,6 +84,8 @@ For each provider, Zotivity shows a **recommended** main and helper model with r
 
 **Prices:** Zotivity knows the prices of common models (USD per 1M tokens, also for cache reads) from the **model info** – a file in the Zotivity repository on GitHub that is updated weekly from the public LiteLLM price list. At start-up Zotivity fetches it at most once a day; switch this off or fetch by hand under Settings → Language models → **Prices, limits and recommendations**. Your own prices at the model take precedence, e.g. for a university server or in CHF.
 
+**Cache:** If the same long beginning of a request comes again soon, providers read it more cheaply from the cache. Claude charges more for writing it the first time (1.25 times the input price); Zotivity includes this and lets Claude cache only where it pays off: when writing the literature review (all evaluation sheets for every section) and when asking with whole texts.
+
 **Costs (estimate):** The card under Settings → Language models shows the estimated costs for this session, this week, this month and in total, plus calls and tokens per model (for output, where the provider reports it, the share used for thinking). The status bar shows the costs of the session; a click leads to the card. **Start counting again today** restarts "Total"; nothing is deleted. Costs use the price at the time of the call; if none was known then, today's price (marked with *). All costs are estimates – the provider's bill is what counts. Only numbers are stored, no texts.
 
 **Max. output tokens** (Settings → Expert → Language model) is set to **Automatic**. With all providers, the model's thinking counts towards the output limit: if it is too small, the model uses up the limit thinking and sections stay empty. "Automatic" uses the model's maximum (at most 64,000 tokens, unknown 16,000), learns from recent calls how much it thinks for literature reviews, and lowers the value if a server allows less. A high limit costs nothing extra – you only pay for what the model actually thinks and writes. A fixed number is a hard cap. If a section is missing because thinking used up the limit, the check says so and names what helps.
@@ -519,7 +521,7 @@ A sheet serves all literature reviews. It remembers which version of the text it
 
 A **thematic outline** (not text by text) is created from all sheets. Headings, focus, word count and assigned texts can be adjusted, and sections can be added, moved and removed. The sections are then written one after the other; every statement is referenced to the text it comes from. Once the text is written, Zotivity switches to **Check** and shows it there.
 
-**Length:** the target length refers to the text as in the finished document: with headings and citations written out ("(Müller et al. 2020, p. 3)") – the bibliography and the "Literature search method" appendix come on top (Word's word count includes them). Zotivity counts the same way in the outline, the check and when shortening; the number matches Word as long as the citation style names author and year (with a numeric style the text is somewhat shorter in Word). The language model writes citations as short placeholders, so Zotivity converts its target. The outline distributes the target length across the sections; each section gets its word count as a binding upper limit. Language models still often write more. If a section runs long, the following ones get correspondingly less room (down to at most 60 % of their planned length). In the outline, each word count is followed by the number of words actually written.
+**Length:** the target length refers to the text as in the finished document: with headings and citations written out ("(Müller et al. 2020, p. 3)") – the notice, the table of contents, the bibliography and the "Literature search method" appendix come on top (Word's word count includes them). Zotivity counts the same way in the outline, the check and when shortening; the number matches Word as long as the citation style names author and year (with a numeric style the text is somewhat shorter in Word). The language model writes citations as short placeholders, so Zotivity converts its target. The outline distributes the target length across the sections; each section gets its word count as a binding upper limit. Language models still often write more. If a section runs long, the following ones get correspondingly less room (down to at most 60 % of their planned length). In the outline, each word count is followed by the number of words actually written.
 
 If the provider stops a section early – at the length limit (with Gemini, reasoning tokens count towards it) or because the output reproduced a longer passage verbatim (a Gemini block) – Zotivity writes it a second time right away: with more room or with the instruction to quote verbatim more briefly. To rewrite a single section, use the pencil icon in the outline; the other sections stay unchanged.
 
@@ -540,6 +542,17 @@ A click on a citation in the text opens a small choice: **Show in Zotero** (sele
 Answers, passages and literature reviews can be copied and exported. Citations and bibliography come from Zotero so that they remain editable there.
 
 ### Word (.docx)
+
+In Word, answers and literature reviews have:
+
+- **numbered headings** (1, 1.1, 1.1.1) using the styles *Heading 1–3*. Word does the numbering, so headings you add later are numbered too.
+- a **table of contents** with page numbers (a Word table of contents, from two headings on).
+- the **page number** at the bottom right of every page.
+- below the title, highlighted in yellow, the notice **"Created with Zotivity (model), status: machine-generated only, not reviewed."** (in the language of the document). It names the main model that wrote the text, or all of them if there were several. For literature reviews written before version 1.3.7 the model was not saved; they name the main model currently set. Delete or change the notice once you have checked the text.
+
+Exported passages and reference lists are not written by a language model; they only have the page numbers.
+
+When you open the file for the first time, Word asks whether to **update the fields**. With **Yes** the page numbers in the table of contents are exact; with **No** estimated numbers remain, which can be off by one page. Once the file has been saved in Word, it no longer asks. If the text changes, click into the table of contents and press **F9**.
 
 Each citation is a **Zotero field**, and so is the bibliography – exactly as if you had inserted the citations with the Zotero plugin for Word. After opening the file in Word:
 
@@ -649,6 +662,27 @@ Under **Program & data → Backup** Zotivity packs everything that cannot be res
 - API keys are stored encrypted in the operating system's credential store.
 - A **backup** (ZIP) contains full-text passages, chats, literature reviews and the cost history, but no keys. If the backup folder is in a cloud folder, this data goes to the cloud service.
 - Zotivity changes Zotero only with write access and only on your instruction: notes for evaluation sheets, collections for the literature review.
+
+### Publisher licences and training
+
+Many texts in Zotero come from licensed journals and e-books. Whether such texts may be sent to an AI service is governed by the libraries' licence agreements with the publishers. Usually:
+
+- AI services that do not train on the texts and do not pass them on are allowed. Some publishers require the provider to guarantee this by contract, or limit the amount (e.g. IEEE: more than 100 documents only with approval).
+- Locally (Ollama, built-in embedding model) or on a server of your own university, more is usually allowed.
+- What you publish may contain licensed content only as a quotation. Open access under CC BY is free.
+
+The rules differ by university and publisher – your library's overview is authoritative (at FHNW: FHNW Library → E-media → Notes → "Use of licensed content in generative AI tools"). Zotivity sends texts only to the provider you set, and gives no legal advice.
+
+Whether a provider may train on data from the API, according to its terms (as of December 2026):
+
+- **Anthropic (Claude):** no.
+- **OpenAI:** no, unless you explicitly opt in.
+- **Google Gemini:** In the free tier (Cloud project without billing), Google may use inputs and responses to improve its products and have people read them. For users in Switzerland, the EEA and the UK, according to Google the paid-services terms always apply, i.e. no training.
+- **Mistral:** yes, until you turn it off: admin.mistral.ai → Privacy → "Anonymous improvement data". Turning it off does not apply to preview and Labs models.
+- **DeepSeek:** yes, according to its privacy policy (object by email to privacy@deepseek.com); the data is processed in China.
+- **OpenAI-compatible servers:** the operator's terms apply.
+
+Zotivity shows this under Settings → Language models at the provider (as a warning for Mistral and DeepSeek) and under Settings → Embedding for cloud embedding models – with them every indexed text goes to the provider. Zotivity cannot tell whether a key belongs to a free or a paid account – if in doubt, check the settings at the provider.
 
 ## Troubleshooting
 
